@@ -1,24 +1,28 @@
 name: 部署正式站
 
+# push main 時檢查、建置，並用 GitHub 官方的 Pages action 部署（不再使用 gh-pages 分支）。
+# repo 的 Settings → Pages → Source 必須設成「GitHub Actions」。
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: deploy-pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -41,14 +45,31 @@ jobs:
 
       - run: npm run test:run
 
+      # 只看正式環境會用到的套件（--omit=dev），有 high 以上的漏洞時不部署（同 ci.yml）
+      - run: npm audit --omit=dev --audit-level=high
+
       - name: 建置
         env:
           VITE_APPS_SCRIPT_URL: ${{ vars.VITE_APPS_SCRIPT_URL }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
         run: npx vue-tsc -b && npx vite build --base=/Progress/
 
-      # 部署到 gh-pages 分支根目錄
-      - uses: peaceiris/actions-gh-pages@v4
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./dist
+          path: ./dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
