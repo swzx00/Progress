@@ -5,7 +5,7 @@
 「工作進度」列管系統。取代目前手動維護的 Google Sheet 表單，改用前端頁面輸入/檢視資料，資料實際存放位置仍是 Google Sheet。
 
 - 專案類型：**純前端專案**，沒有自建後端主機。Google Apps Script Web App 扮演「後端 API」的角色，前端（Vue 3 + TS）部署在 GitHub Pages 為靜態站
-- 資料來源：[Google Sheet](https://docs.google.com/spreadsheets/d/1_1MxTiuMg9ALdr-6o77-c2qCWqYuktSFPM6lGYVg8n0/edit?gid=0#gid=0)（全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
+- 資料來源：Google Sheet（試算表 ID 放在 Apps Script 的指令碼屬性 `SHEET_ID`，不寫進 repo；全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
 - GitHub repo：https://github.com/swzx00/Progress（public，GitHub Pages 已上線：https://swzx00.github.io/Progress/）
 - 擁有者／唯一寫入者：swzx00@gmail.com
 
@@ -205,7 +205,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 ## 色彩 token
 
 - `src/styles/tokens.scss` 只有一種 token：`--color-<色系>-<階>`（例如 `--color-blue-500`），元件的文字、背景、邊框都直接挑色階，**不寫死 hex，也不定義 text／surface／border 這類用途 token**（使用者決定）
-- 色值來自公司設計系統的 primitive 色階（`D:\cheng\Documents\Project\recruitNew\recruitwebvue\assets\scss\_color.scss`，另一個專案）：`Candidate-Blue` → `blue`、`1111-Black` → `black`、`1111-Rose` → `red`、`1111-Teal`／`Green`／`Yellow`／`Orange` → 同名。不自己配色，新顏色先從這份挑；用到新色系時整組色階（`000`～`1000`）一起複製。例外：`purple` 是推算的
+- 色值來自公司設計系統的 primitive 色階（公司設計系統的色階檔：另一個專案 recruitwebvue 的 `assets/scss/_color.scss`）：`Candidate-Blue` → `blue`、`1111-Black` → `black`、`1111-Rose` → `red`、`1111-Teal`／`Green`／`Yellow`／`Orange` → 同名。不自己配色，新顏色先從這份挑；用到新色系時整組色階（`000`～`1000`）一起複製。例外：`purple` 是推算的
 - 設計系統的品牌紅 `Candidate-Red` 跟 `red` 是不同色階，真的要用時另外取名（例如 `--color-brand-red-*`）
 - 常用對照：主文字 `black-800`、次要文字 `black-500`、白底 `black-000`、淺灰底 `black-050`、細邊框 `black-100`、主色 `blue-500`、深藍文字 `blue-700`、危險色 `red-600`
 - 小字在淺底上要對比 ≥ 4.5:1（WCAG AA）
