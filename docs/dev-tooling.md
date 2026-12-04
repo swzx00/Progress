@@ -15,7 +15,7 @@
 - **`.editorconfig`**：管編輯器層級的基本排版（縮排、換行符、結尾換行等）
 - **建置拆檔**：`vite.config.ts` 的 `build.rolldownOptions.output.codeSplitting.groups` 把第三方套件拆成 `vendor-vue`／`vendor-naive-ui`／`vendor-naive-ui-deps`／`vendor-sortable`／`vendor-exceljs`，避免單一檔案超過 500 kB 的建置警告，套件沒升級時檔名不變、瀏覽器可沿用快取。Vite 8 底層是 Rolldown，`manualChunks` 已棄用，要用 `codeSplitting`；群組預設會把相依一起收進去，所以用 `priority` 讓 Vue、Naive UI 的相依套件先被各自的群組認領。新增大型套件時記得看 build 輸出的檔案大小
   - `vendor-exceljs`（ExcelJS，匯出 Excel 用）約 930 kB，是套件本身預先打包好的單一檔案，拆不開，所以 build 仍會出現超過 500 kB 的警告；它只在按「匯出」時用動態 `import()` 載入，不在 `index.html` 的預載清單裡，一般瀏覽不會下載
-- **`npm audit`**：剩下的 high 都是開發工具（Stylelint、ESLint 的 TypeScript 設定）間接用到的 `braces`（GHSA-vfj7-8cjw-p6xm），目前最新版 3.0.3 仍在受影響範圍、沒有修正版，`npm audit fix --force` 只會把工具鏈降版，不要執行；只影響本機開發工具，不會打包進正式站。有修正版之後再跑 `npm audit fix`
+- **`npm audit`**：CI 與部署都跑 `npm audit --omit=dev --audit-level=high`，只看正式站會用到的套件，有 high 以上的漏洞時失敗（見下方「CI 與 Dependabot」）。2026-12-04 執行 `npm audit fix` 後剩下的都是 moderate：`uuid`（`exceljs` 帶入，修正要把 exceljs 降到 3.4.0）、`minimatch`／`glob`（`@vue/test-utils` → `js-beautify` → `editorconfig` 帶入，只有測試用到）。`npm audit fix --force` 會把套件降版，不要執行
 - **固定埠號**（使用者決定，2026-10-13）：`npm run dev` 固定用 **5310**（`vite.config.ts` 的 `server.port`＋`strictPort: true`），e2e（`playwright.config.ts`）用 **5320**。Google 登入的「已授權的 JavaScript 來源」要協定、網域、埠號完全一樣、不支援萬用字元；Vite 預設 5173 被別的專案佔用時會自動換成 5174、5175…，登入就會出現「已封鎖存取權：授權錯誤」。所以每個專案固定一個埠號，在 Google Cloud Console（API 和服務 → 憑證 → OAuth 用戶端 → 已授權的 JavaScript 來源）登記一次 `http://localhost:5310`；`strictPort` 讓埠號被佔用時直接報錯，不會偷偷換掉。選號避開常見工具的預設埠號（3000、4173、4200、5000／7000（Mac AirPlay）、5173～5179（Vite）、6006、8000、8080 等）；其他專案可以照這個方式各挑一個（例如 5330、5340）
 - **路徑別名**：`@/` 對應 `src/`（`vite.config.ts` 的 `resolve.alias` + `tsconfig.app.json` 的 `paths` 都要同步設定），避免元件一多之後出現 `../../../components/xxx` 這種難維護的相對路徑
 - **Node 版本**：鎖定 `>=24.1.0`（`.nvmrc`、`package.json` 的 `engines`），並用 `.npmrc` 的 `engine-strict=true` 讓版本不符時直接擋下 `npm install`，避免換機器開發版本不一致
@@ -23,3 +23,14 @@
 - **樣式語言**：採用 **SCSS**，元件的 `<style>` 一律加 `lang="scss"`（`<style scoped lang="scss">`），需要安裝 `sass` 作為 devDependency
 - **UI 元件庫**：以自訂元件為主，僅在「可搜尋下拉選單／多選標籤／日期選擇」這類自己刻成本高的互動元件才用 **Naive UI**（目前用到 `NSelect`、`NDatePicker`、`NTooltip`（文字刪節的全文提示）、`NDropdown`（右上角「工具」下拉選單））。主題色透過 `App.vue` 的 `<n-config-provider :theme-overrides>` 對齊 `tokens.scss` 的色階（見 CLAUDE.md 的「色彩 token」）；同一個 `n-config-provider` 也帶入 `zhTW`/`dateZhTW` 兩個 locale（`:locale`/`:date-locale`），讓 Naive UI 元件顯示繁體中文。`NDatePicker` 的 `:first-day-of-week="6"` 讓月曆以星期日為一週第一天——這個 prop 的數值語意不直觀，**不是** date-fns 的 `getDay()`（星期日＝0）對應值：實測 naive-ui 內部排陣列的演算法後，`firstDayOfWeek=6` 才會排出「日一二三四五六」，`zhTW` locale 預設的 `firstDayOfWeek: 0` 反而是「一二三四五六日」（星期一開頭），所以這裡要明確覆寫、不能依賴 locale 預設值。其餘元件維持手刻 + CSS token，不整套套用 Naive UI 的視覺風格
 - **拖曳排序**：用 `vue-draggable-plus`（SortableJS 的 Vue 3 包裝）做表格資料列的拖曳，只用在「項次調整」，見 [work-item-table.md](ui/work-item-table.md)
+
+## CI 與 Dependabot
+
+- **`.github/workflows/ci.yml`**：push 任何分支（`dependabot/**` 除外）與對 `dev`／`main` 開 PR 時執行；同一個分支連續 push 時，新的會取消還沒跑完的舊的（`concurrency`）。`permissions: contents: read`，不使用 secret、不使用 `pull_request_target`
+  - `check` job：`npm ci` 後依序跑 ESLint、Stylelint、`npm run test:run`、`vue-tsc -b` 與 `vite build --base=/Progress/`（`VITE_*` 給假值）、`npm audit --omit=dev --audit-level=high`、actionlint。各步驟用 `if: always()` 互不依賴，最後在 Summary 列出全部結果
+  - `secrets` job：gitleaks 掃描程式碼與完整 git 歷史（`fetch-depth: 0`、`--redact`）。誤判時把 log 中的 Fingerprint 加進 `.gitleaksignore`，不要關掉整條規則
+  - actionlint、gitleaks 從官方 release 下載固定版本，並用 release 的 checksums 驗證 sha256；升級版本時兩個值一起改
+  - Prettier 檢查尚未加入（`src/pages/HomeView.vue` 目前沒通過 `prettier --check`）
+- **`.github/workflows/deploy.yml`**：push `main` 或手動執行。`build` job 做跟 CI 相同的檢查（含 `npm audit`），用正式的 `VITE_*`（Actions Variables）建置後上傳 Pages artifact；`deploy` job 用 `actions/deploy-pages` 部署（只有這個 job 有 `pages: write`、`id-token: write`）。Settings → Pages → Source 要設成「GitHub Actions」
+- **`.github/dependabot.yml`**：npm 與 GitHub Actions 每週五 01:00（Asia/Taipei）檢查，PR 開到 `dev`。npm 的 minor／patch 合併成一個 PR（最多同時 5 個 PR），Actions 全部合併成一個 PR。`typescript`（跟著 vue-tsc 支援的範圍）、`@types/node`（跟著 Node 24）的主版本不自動升級
+- **Actions 版本**：`actions/*` 用主版號標籤（例如 `actions/checkout@v7`），第三方 Actions 一律固定完整 commit SHA 並註解版本號

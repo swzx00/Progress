@@ -1,12 +1,12 @@
 # 專案簡介
 
-> 最後更新：2026-10-10
+> 最後更新：2026-12-04
 
 「工作進度」列管系統。取代目前手動維護的 Google Sheet 表單，改用前端頁面輸入/檢視資料，資料實際存放位置仍是 Google Sheet。
 
 - 專案類型：**純前端專案**，沒有自建後端主機。Google Apps Script Web App 扮演「後端 API」的角色，前端（Vue 3 + TS）部署在 GitHub Pages 為靜態站
 - 資料來源：[Google Sheet](https://docs.google.com/spreadsheets/d/1_1MxTiuMg9ALdr-6o77-c2qCWqYuktSFPM6lGYVg8n0/edit?gid=0#gid=0)（全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
-- GitHub repo：https://github.com/swzx00/Progress（目前為 private，上線前暫時隱藏，正式部署 GitHub Pages 時需切回 public）
+- GitHub repo：https://github.com/swzx00/Progress（public，GitHub Pages 已上線：https://swzx00.github.io/Progress/）
 - 擁有者／唯一寫入者：swzx00@gmail.com
 
 # 系統架構總覽
@@ -30,7 +30,7 @@
 | [docs/sheet-schema.md](docs/sheet-schema.md) | Google Sheet 各分頁與欄位的完整說明、請假固定值、已刪除紀錄分頁、自動排序、選項清單分頁（含工時設定欄）、日期儲存格格式 |
 | [docs/auto-fill.md](docs/auto-fill.md) | 自動填入：本日總結每個工作日填進別人的試算表（設定、對方試算表結構、觸發器判斷順序、手動填入、部署） |
 | [docs/api.md](docs/api.md) | Apps Script `doGet`／`doPost` 各 type／action 的參數、回應與驗證、前端登入、本機 CORS proxy |
-| [docs/dev-tooling.md](docs/dev-tooling.md) | ESLint／Prettier／Stylelint、VS Code 設定、建置拆檔、npm audit、Node／npm 版本 |
+| [docs/dev-tooling.md](docs/dev-tooling.md) | ESLint／Prettier／Stylelint、VS Code 設定、建置拆檔、npm audit、Node／npm 版本、CI 與 Dependabot |
 | [docs/testing.md](docs/testing.md) | Vitest 測試：指令、測試檔位置、慣例、前後端一致性測試（`Code.gs` ↔ 前端） |
 | [docs/ui/theme.md](docs/ui/theme.md) | 色階選色理由、放假色、字體、深色模式 |
 | [docs/ui/date-nav.md](docs/ui/date-nav.md) | DateNav 版面與按鈕、日／月切換（月份檢視）、今天標示、日期選擇器、台灣國定假日 |
@@ -179,7 +179,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 - Node `>=24.1.0`（`engine-strict`），只用 npm，不混用 yarn／pnpm
 - 拖曳排序用 `vue-draggable-plus`；匯出 Excel 用 ExcelJS（動態載入）
 - 新增大型套件時看 build 輸出大小，必要時加進 `vite.config.ts` 的 `codeSplitting.groups`
-- `npm audit` 剩下的 high（`braces`）沒有修正版，**不要跑 `npm audit fix --force`**
+- CI 跑 `npm audit --omit=dev --audit-level=high`，正式站會用到的套件有 high 以上的漏洞時 CI 失敗、也不會部署；**不要跑 `npm audit fix --force`**（會把 exceljs 等套件降版）
 - 測試用 Vitest（單元、驗證、前後端一致性、元件），改規則時對應的 spec 一起改，見 [docs/testing.md](docs/testing.md)
 - **測試檔一律放在 `tests/`**，不跟 `src/` 的正式程式碼混在一起：單元、元件測試在 `tests/unit/`，資料夾結構照 `src/`，被測檔案用 `@/` 別名 import
 
@@ -244,7 +244,11 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 
 單人開發，用 `release` 分支定版（使用者決定，2026-10-10）：日常開發在 `dev`，要上線時從 `dev` 開 `release/x.y.z` 定版、測試，完成後合併進 `main` 自動部署。release 分支讓「準備上線」跟「繼續開發」分開：開出來之後 `dev` 可以繼續合併新功能，不會跟著這次上線。
 
-> 部署 workflow 已建立：`.github/workflows/deploy.yml`，push `main` 時自動檢查（ESLint、Stylelint、Vitest）、建置並部署到 `gh-pages` 分支，需要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`。遠端 `main`、`gh-pages` 在第一次上線時建立，步驟見專案資料夾的 `plans/2026-10-10-上線計畫表.md`。
+> **CI 與部署**（細節見 [docs/dev-tooling.md](docs/dev-tooling.md)「CI 與 Dependabot」）：
+> - `.github/workflows/ci.yml`：push 任何分支（`dependabot/**` 除外，改由 PR 觸發）、對 `dev`／`main` 開 PR 時執行 ESLint、Stylelint、Vitest、型別檢查與建置、`npm audit`（high 以上會擋）、actionlint，另有 gitleaks 掃描完整 git 歷史的密鑰。repo 是公開的：`ci.yml` 不可使用 secret，也不要用 `pull_request_target`
+> - `.github/workflows/deploy.yml`：push `main` 時同樣檢查（含 `npm audit`），再用 GitHub 官方的 Pages action（`configure-pages`／`upload-pages-artifact`／`deploy-pages`）部署，不再使用 `gh-pages` 分支。repo 的 **Settings → Pages → Source 必須設成「GitHub Actions」**，否則部署會失敗；另外要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`
+> - `.github/dependabot.yml`：每週五 01:00（台灣時間）開 npm 與 GitHub Actions 的更新 PR 到 `dev`，CI 通過後由人工決定是否合併
+> - 第三方 Actions（`actions/*` 以外）一律固定完整 commit SHA 並註解版本號；workflow 裡下載的工具（actionlint、gitleaks）固定版本並驗證 sha256
 
 | 分支 | 從哪裡開 | 用途 | 合併到哪裡 |
 |---|---|---|---|
