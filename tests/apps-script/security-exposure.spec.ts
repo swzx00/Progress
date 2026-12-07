@@ -17,8 +17,7 @@ import {
 } from './security-helpers';
 
 /**
- * 資安：回應裡不可以有不該給的東西（密鑰、Sheet ID、白名單、自動填入設定、已刪除紀錄）。
- * it.fails 是已知、等使用者決定要不要修的問題（同 security-injection.spec.ts）
+ * 資安：回應裡不可以有不該給的東西（密鑰、Sheet ID、白名單、自動填入設定、已刪除紀錄）
  */
 const OTHER_VIEWER = 'another-viewer@example.com';
 const seed = () => seedBackend({ VIEWER_EMAILS: `${VIEWER_EMAIL},${OTHER_VIEWER}` });
@@ -109,24 +108,20 @@ describe('錯誤訊息', () => {
     expectNone(JSON.stringify(res), [TARGET_ID]);
   });
 
-  // 已知問題（低風險）：doPost／readGet_ 的 catch 原封不動回傳 String(err)，內容由 Google 決定，
-  // 這裡模擬錯誤訊息帶了 Sheet ID 的情況。只有登入且有權限的人看得到
-  it.fails('打不開自己的試算表：訊息不含 Sheet ID（已知問題）', () => {
+  it('打不開自己的試算表：訊息不含 Sheet ID', () => {
     const { backend } = seed();
     backend.global.cachedSpreadsheet_ = null;
     const app = backend.global.SpreadsheetApp as { openById: (id: string) => unknown };
     app.openById = (id) => {
       throw new Error(`Document ${id} is missing`);
     };
-    const res = backend.doPost({ idToken: VIEWER_TOKEN, action: 'getDay', date: DAY });
-    // 沒有回錯誤是測試設定有問題：直接結束，it.fails 會報錯
-    if (!res.error) return;
-    expectNone(JSON.stringify(res), [SECRETS.SHEET_ID]);
+    const error = '後端發生錯誤，請稍後再試';
+    const read = { idToken: VIEWER_TOKEN, action: 'getDay', date: DAY };
+    expect(backend.doPost(read)).toEqual({ error });
+    expect(ownerPost(backend, { action: 'delete', id: 'x' })).toEqual({ error });
   });
 
-  // 已知問題（低風險）：tokeninfo 的網址帶著 token，連線失敗時 Apps Script 的錯誤訊息會附上網址。
-  // 只會回給送出那個 token 的人自己
-  it.fails('Google 驗證連線失敗：訊息不含 token（已知問題）', () => {
+  it('Google 驗證連線失敗：訊息與執行記錄都不含 token，也不會被當成登入失效', () => {
     const { backend } = seed();
     const fetcher = backend.global.UrlFetchApp as { fetch: (url: string) => unknown };
     fetcher.fetch = (url) => {
@@ -134,7 +129,9 @@ describe('錯誤訊息', () => {
     };
     const idToken = fakeJwt();
     const res = backend.doPost({ idToken, action: 'whoami' });
-    if (!res.error) return;
-    expectNone(JSON.stringify(res), [idToken]);
+    // 沒有 code：前端不會登出，可以重試
+    expect(res).toEqual({ error: '後端發生錯誤，請稍後再試' });
+    expect(backend.logs.at(-1)).toContain('Address unavailable');
+    expectNone(backend.logs.join(), [idToken]);
   });
 });

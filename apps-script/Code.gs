@@ -1212,7 +1212,7 @@ function readGet_(params) {
 
     return jsonOutput_({ items: items });
   } catch (err) {
-    return jsonOutput_({ error: String(err) });
+    return unexpectedErrorOutput_(err);
   }
 }
 
@@ -1259,7 +1259,7 @@ function doPost(e) {
       lock.releaseLock();
     }
   } catch (err) {
-    return jsonOutput_({ error: String(err) });
+    return unexpectedErrorOutput_(err);
   }
 }
 
@@ -1639,4 +1639,10 @@ function jsonOutput_(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(
     ContentService.MimeType.JSON,
   );
+}
+
+// 沒預期到的錯誤：原文由 Google 決定，可能帶試算表 ID、網址裡的 token，只寫進執行記錄（token 遮掉），不回傳
+function unexpectedErrorOutput_(err) {
+  Logger.log('沒預期到的錯誤：' + String(err).replace(/id_token=[^&\s]+/g, 'id_token=***'));
+  return jsonOutput_({ error: '後端發生錯誤，請稍後再試' });
 }
