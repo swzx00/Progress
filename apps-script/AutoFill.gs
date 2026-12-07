@@ -429,6 +429,12 @@ function testAutoFillNotify() {
   Logger.log(channel === 'line' ? '已用 LINE 送出' : 'LINE 沒有送出，已改寄信到 ' + getOwnerEmail_());
 }
 
+// 以 = + - @ 開頭的內容，Sheet 會當成公式執行（例如 =IMPORTXML 會把資料傳出去），前面補單引號就是純文字，
+// 單引號不會顯示，讀回來也沒有。不改成純文字格式（@）：那是別人的試算表，不動對方的儲存格格式
+function asPlainText_(text) {
+  return /^[=+\-@]/.test(text) ? "'" + text : text;
+}
+
 function sameCellText_(a, b) {
   var normalize = function (value) {
     return String(value === undefined || value === null ? '' : value)
@@ -469,7 +475,7 @@ function fillAutoFillCell_(setting, date, text) {
   if (sameCellText_(existing, text)) return { status: 'unchanged', sheetName: sheetName };
   if (!sameCellText_(existing, '')) return { status: 'conflict', existing: String(existing) };
   try {
-    cell.setValue(text);
+    cell.setValue(asPlainText_(text));
   } catch (err) {
     return fail('寫入失敗，可能沒有編輯權限');
   }

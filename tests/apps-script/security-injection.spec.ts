@@ -129,15 +129,13 @@ describe.each(FORMULAS)('公式注入：%s', (formula) => {
     expect(formulaCells(backend)).toEqual([]);
   });
 
-  // 已知問題（低風險）：fillAutoFillCell_ 直接 setValue，對方的格子不是純文字格式。
-  // 只有擁有者在本日總結手動把內容改成這樣、按「填入」才會發生（自動執行的內容一定是「1.」或「請假」開頭）
-  it.fails('「填入」對方試算表：不會被當成公式（已知問題）', () => {
+  it('「填入」對方試算表：當文字寫入，不是公式；再填一次認得是一樣的內容', () => {
     const { backend, targetCell } = seedBackend();
-    const res = ownerPost(backend, { action: 'autoFillNow', date: DAY, text: formula });
-    // 沒寫進去是測試設定有問題：直接結束，it.fails 會報錯
-    if (res.status !== 'written') return;
-    const { value, format } = targetCell();
-    expect(format === '@' || String(value).startsWith("'")).toBe(true);
+    const fill = () => ownerPost(backend, { action: 'autoFillNow', date: DAY, text: formula });
+    expect(fill()).toEqual({ status: 'written' });
+    // 對方的儲存格格式不動
+    expect(targetCell()).toEqual({ value: formula, format: '' });
+    expect(fill()).toEqual({ status: 'unchanged' });
   });
 });
 
