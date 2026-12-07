@@ -385,14 +385,19 @@ describe('登入與權限', () => {
     expectNoReads();
   });
 
-  it('確認權限失敗：可以重新載入', async () => {
+  it('確認權限失敗：可以重新載入，也可以登出', async () => {
     mocks.canView.value = false;
     mocks.canEdit.value = false;
     mocks.roleStatus.value = 'error';
     const wrapper = await mountView();
     expect(wrapper.find('.home-view__error').text()).toContain('無法確認帳號權限');
-    await wrapper.find('.home-view__error button').trigger('click');
-    expect(mocks.fetchRole).toHaveBeenCalled();
+    const [reload, logout] = wrapper.findAll('.home-view__error button');
+    expect([reload!.text(), logout!.text()]).toEqual(['重新載入', '登出']);
+    await reload!.trigger('click');
+    expect(mocks.fetchRole).toHaveBeenCalledTimes(1);
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    await logout!.trigger('click');
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
     expectNoReads();
   });
 

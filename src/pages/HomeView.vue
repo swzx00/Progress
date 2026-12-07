@@ -869,10 +869,13 @@ const onWorkHoursUnauthorized = (): void => {
       label="確認權限中…"
       class="home-view__loading"
     />
-    <div v-else-if="roleStatus === 'error'" class="home-view__error">
+    <div v-else-if="roleStatus === 'error'" class="home-view__error home-view__error--centered">
       <span class="home-view__error-icon" aria-hidden="true">⚠</span>
       <span>無法確認帳號權限</span>
-      <button type="button" class="home-view__retry-btn" @click="fetchRole">重新載入</button>
+      <div class="home-view__error-actions">
+        <button type="button" class="home-view__retry-btn" @click="fetchRole">重新載入</button>
+        <button type="button" class="home-view__retry-btn" @click="signOut">登出</button>
+      </div>
     </div>
     <div v-else-if="!canView" class="home-view__gate">
       <p class="home-view__gate-text">這個帳號（{{ userEmail }}）沒有檢視權限</p>
@@ -1219,13 +1222,15 @@ const onWorkHoursUnauthorized = (): void => {
     margin-left: auto;
   }
 
-  // 登入畫面、沒有檢視權限：置中的說明文字＋按鈕
+  // 登入畫面、沒有檢視權限：說明文字＋按鈕，在頁首以下的空間水平、垂直置中（使用者決定）
   &__gate {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: 16px;
     align-items: center;
-    padding: 64px 16px;
+    justify-content: center;
+    padding: 16px;
     text-align: center;
   }
 
@@ -1397,6 +1402,17 @@ const onWorkHoursUnauthorized = (): void => {
     padding: 48px 16px;
     color: var(--color-red-600);
     text-align: center;
+
+    // 確認權限失敗：整頁只有這個訊息，比照登入畫面垂直置中
+    &--centered {
+      flex: 1 1 auto;
+      justify-content: center;
+    }
+  }
+
+  &__error-actions {
+    display: flex;
+    gap: 8px;
   }
 
   &__error-icon {
