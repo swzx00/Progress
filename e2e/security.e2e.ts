@@ -3,11 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 
+import type { Page } from '@playwright/test';
+
 import { dataRows } from './helpers';
 import { expect, LOGIN_PROMPT, openHome, test } from './fixtures';
 
 /**
- * 資安：在真的瀏覽器裡確認惡意內容不會執行、正式版不會啟動 MSW 假後端。只在桌面跑（playwright.config.ts）。
+ * 資安：在真的瀏覽器裡確認惡意內容不會執行、正式版不會啟動 MSW 假後端、不能被嵌進別的網頁。只在桌面跑（playwright.config.ts）。
  * 沒登入不送讀取請求在 theme.e2e.ts、token 不存瀏覽器在 flows.e2e.ts，這裡不重複
  */
 const PAYLOADS = [
@@ -112,6 +114,9 @@ test.describe('XSS：輸入的 HTML 只會顯示成文字', () => {
 });
 
 test.describe('正式版', () => {
+  // 同一個 worker 依序跑：平行的話每個 worker 各 build 一次，Vite 不允許同時 build
+  test.describe.configure({ mode: 'default' });
+
   const ORIGIN = 'https://progress.test';
   const TYPES: Record<string, string> = {
     '.html': 'text/html',
@@ -146,6 +151,16 @@ test.describe('正式版', () => {
     if (outDir) rmSync(outDir, { recursive: true, force: true });
   });
 
+  /** 用攔截請求的方式，在 ORIGIN 提供建置出來的檔案 */
+  const serveBuild = (page: Page) =>
+    page.context().route(`${ORIGIN}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const file = join(outDir, path === '/' ? 'index.html' : path);
+      return existsSync(file)
+        ? route.fulfill({ body: readFileSync(file), contentType: TYPES[extname(file)] })
+        : route.fulfill({ status: 404 });
+    });
+
   test('不會註冊 MSW 的 Service Worker，也沒有資源被 CSP 擋下', async ({ page }) => {
     const requests: string[] = [];
     page.on('request', (request) => requests.push(request.url()));
@@ -156,13 +171,7 @@ test.describe('正式版', () => {
         list.push(`${event.violatedDirective} ${event.blockedURI}`);
       });
     });
-    await page.context().route(`${ORIGIN}/**`, (route) => {
-      const path = new URL(route.request().url()).pathname;
-      const file = join(outDir, path === '/' ? 'index.html' : path);
-      return existsSync(file)
-        ? route.fulfill({ body: readFileSync(file), contentType: TYPES[extname(file)] })
-        : route.fulfill({ status: 404 });
-    });
+    await serveBuild(page);
     await page.goto(`${ORIGIN}/`);
     await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
     await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveCount(1);
@@ -172,5 +181,23 @@ test.describe('正式版', () => {
     expect(registrations).toBe(0);
     expect(requests.filter((url) => /mockServiceWorker|script\.google\.com/.test(url))).toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
+  });
+
+  test('被別的網頁嵌入：不顯示畫面，只有開新分頁的連結', async ({ page }) => {
+    await serveBuild(page);
+    await page.context().route('https://outer.test/', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<iframe src="${ORIGIN}/" width="800" height="600"></iframe>`,
+      }),
+    );
+    await page.goto('https://outer.test/');
+    const frame = page.frameLocator('iframe');
+    await expect(frame.getByRole('link', { name: '在新分頁開啟' })).toHaveAttribute(
+      'href',
+      `${ORIGIN}/`,
+    );
+    await expect(frame.getByText(LOGIN_PROMPT)).toHaveCount(0);
+    await expect(frame.getByRole('button')).toHaveCount(0);
   });
 });

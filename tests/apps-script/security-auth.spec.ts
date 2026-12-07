@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DAY, OWNER_TOKEN, STRANGER_TOKEN, VIEWER_TOKEN, input } from '../backend/contract';
 
-import { CLIENT_ID, OWNER_EMAIL, VIEWER_EMAIL } from './load-code-gs-backend';
+import { CLIENT_ID, OWNER_EMAIL, VIEWER_EMAIL, fakeJwt } from './load-code-gs-backend';
 import {
   READ_BODIES,
   bodyOf,
@@ -127,6 +127,59 @@ describe('登入憑證：每種壞 token × 每個 action', () => {
     const body = { ...bodyOf('delete', itemId), ...forged };
     expect(backend.doPost(body)).toEqual(UNAUTHORIZED);
     expect(backend.doPost({ ...body, idToken: VIEWER_TOKEN })).toEqual(FORBIDDEN);
+  });
+});
+
+describe('明顯假的 token 不用去問 Google（省 UrlFetchApp 的每日額度）', () => {
+  const INFO = { email: OWNER_EMAIL, email_verified: 'true', aud: CLIENT_ID };
+  const past = Math.floor(Date.now() / 1000) - 1;
+  const [head, body, sign] = fakeJwt({}, INFO).split('.') as [string, string, string];
+
+  it.each([
+    ['亂碼', 'abc'],
+    ['只有兩段', `${head}.${body}`],
+    ['四段', `${head}.${body}.${sign}.x`],
+    ['有一段是空的', `${head}.${body}.`],
+    ['有不該有的字元', `${head}.${body}.${sign}&x=1`],
+    ['中間那段解不開', `${head}.a.${sign}`],
+    ['中間那段不是 JSON', `${head}.${btoa('hello').replaceAll('=', '')}.${sign}`],
+    ['中間那段是 null', `${head}.${btoa('null').replaceAll('=', '')}.${sign}`],
+    ['太長', `${head}.${body}.${'x'.repeat(5000)}`],
+    ['過期', fakeJwt({ exp: past }, INFO)],
+    ['沒有 exp', fakeJwt({ exp: undefined }, INFO)],
+    ['exp 不是數字', fakeJwt({ exp: 'never' }, INFO)],
+    ['別的網站的（aud 不符）', fakeJwt({ aud: 'other-client' }, INFO)],
+    ['aud 是陣列', fakeJwt({ aud: [CLIENT_ID] }, INFO)],
+    ['不是 Google 發的', fakeJwt({ iss: 'https://evil.example' }, INFO)],
+    ['沒有 iss', fakeJwt({ iss: undefined }, INFO)],
+  ])('%s', (_, idToken) => {
+    const { backend } = seedBackend();
+    const calls = backend.tokenInfoCalls();
+    expect(backend.doPost({ idToken, action: 'whoami' })).toEqual(UNAUTHORIZED);
+    expect(backend.tokenInfoCalls()).toBe(calls);
+  });
+
+  it.each([
+    ['一般', {}],
+    ['iss 沒有 https://', { iss: 'accounts.google.com' }],
+    ['exp 是字串', { exp: '4102444800' }],
+    // 各種長度的 payload（base64 要補 0～2 個 =）、中文名字都要解得開
+    ['名字是中文', { name: '王小明' }],
+    ['多 1 個字', { name: 'a' }],
+    ['多 2 個字', { name: 'ab' }],
+    ['多 3 個字', { name: 'abc' }],
+  ])('看起來正常的 token 照樣問 Google：%s', (_, claims) => {
+    const { backend } = seedBackend();
+    const res = backend.doPost({ idToken: fakeJwt(claims, INFO), action: 'whoami' });
+    expect(res).toMatchObject({ email: OWNER_EMAIL, canEdit: true });
+  });
+
+  it('內容偽造得很像、但 Google 不承認：UNAUTHORIZED', () => {
+    const { backend, itemId } = seedBackend();
+    const idToken = fakeJwt({ email: OWNER_EMAIL, email_verified: true });
+    const calls = backend.tokenInfoCalls();
+    expect(backend.doPost({ ...bodyOf('delete', itemId), idToken })).toEqual(UNAUTHORIZED);
+    expect(backend.tokenInfoCalls()).toBe(calls + 1);
   });
 });
 

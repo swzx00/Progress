@@ -1,7 +1,8 @@
 /**
  * 測試用的假 Google 試算表，只實作 Code.gs 用到的 API，行為盡量貼近真的 Sheet：
  * - 寫入時跟 Sheet 一樣自動轉型：純數字字串 → 數字、TRUE／FALSE → 布林、YYYY/MM/DD → 日期、
- *   HH:mm → 時間（1899/12/30 的 Date）；儲存格是純文字格式（@）就維持字串
+ *   HH:mm → 時間（1899/12/30 的 Date）、= + - @ 開頭 → 公式（前面加「[公式]」標記）；
+ *   儲存格是純文字格式（@）就維持字串，單引號開頭是強制純文字（單引號不算內容）
  * - getRange 超出分頁的列數、或列數是 0 時丟錯（新分頁預設 1000 列）
  * - getLastRow／getLastColumn 是最後一個有值的列／欄
  * - getDataRange 是有值的範圍（空白分頁是 A1）；clear 清值與格式，clearContent 只清值
@@ -132,6 +133,8 @@ export class FakeSheet {
     if (value === null || value === undefined) return '';
     if (typeof value !== 'string') return value as CellValue;
     if (format === '@' || value === '') return value;
+    // 單引號開頭是強制純文字，單引號本身不算內容
+    if (value.startsWith("'")) return value.slice(1);
     const trimmed = value.trim();
     if (/^(true|false)$/i.test(trimmed)) return trimmed.toUpperCase() === 'TRUE';
     if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
@@ -139,6 +142,8 @@ export class FakeSheet {
     if (date) return new this.DateCtor(Number(date[1]), Number(date[2]) - 1, Number(date[3]));
     const time = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
     if (time) return new this.DateCtor(1899, 11, 30, Number(time[1]), Number(time[2]));
+    // 公式：只標記出來，不會真的算（「--」這種 Sheet 看不懂的維持文字）
+    if (/^[=+@]|^-[^-\s]/.test(value)) return `[公式]${value}`;
     return value;
   }
 

@@ -463,10 +463,42 @@ function tokenCacheKey_(idToken) {
   return TOKEN_CACHE_PREFIX + Utilities.base64EncodeWebSafe(digest);
 }
 
+// Google ID Token 的長度上限（實際約 1200 字）與發行者
+var TOKEN_MAX_LENGTH = 4096;
+var TOKEN_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
+
+/**
+ * 先擋明顯不是自己的 token（格式不對、過期、別的網站的），不用去問 Google：UrlFetchApp 每天有次數上限，
+ * 網址是公開的，有人亂送假 token 會把額度用完，連登入、LINE 通知一起壞掉。
+ * 只是過濾，內容誰都能偽造；真假（簽章）一律由 verifyIdToken_ 打 tokeninfo 確認
+ */
+function isPlausibleToken_(idToken, clientId) {
+  if (idToken.length > TOKEN_MAX_LENGTH) return false;
+  var match = /^[\w-]+\.([\w-]+)\.[\w-]+$/.exec(idToken);
+  if (!match) return false;
+  try {
+    // JWT 的 base64url 沒有補 =，補到 4 的倍數再解
+    var base64 = match[1] + '==='.slice((match[1].length + 3) % 4);
+    var json = Utilities.newBlob(Utilities.base64DecodeWebSafe(base64)).getDataAsString();
+    var claims = JSON.parse(json);
+    return (
+      claims.aud === clientId &&
+      TOKEN_ISSUERS.indexOf(claims.iss) !== -1 &&
+      Number(claims.exp) * 1000 > Date.now()
+    );
+  } catch (err) {
+    return false;
+  }
+}
+
 // 驗證 Google ID Token，回傳 email（已轉小寫），驗證失敗回傳 null。只確認「是誰」，權限由 getRole_ 判斷：
 // token 有效、aud 是自己的 Client ID、email 已驗證。快取服務出錯時照常打 tokeninfo
 function verifyIdToken_(idToken) {
   if (!idToken || typeof idToken !== 'string') return null;
+  var clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給同一個帳號的 token 也會通過
+  if (!clientId || !isPlausibleToken_(idToken, clientId)) return null;
+
   var cache = null;
   var key = null;
   try {
@@ -485,9 +517,7 @@ function verifyIdToken_(idToken) {
   if (res.getResponseCode() !== 200) return null;
 
   var payload = JSON.parse(res.getContentText());
-  var clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
-  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給同一個帳號的 token 也會通過
-  if (!clientId || payload.aud !== clientId) return null;
+  if (payload.aud !== clientId) return null;
   if (payload.email_verified !== 'true' && payload.email_verified !== true) return null;
   var email = normalizeEmail_(payload.email);
   if (!email) return null;
@@ -579,6 +609,42 @@ function validateStatusField_(rule, value) {
   return STATUS_OPTIONS.indexOf(String(value)) === -1 ? '請選擇' + rule.label : null;
 }
 
+// 欄位的資料型別：專案Repo 是文字陣列，其他是文字或數字（沒給值不算錯，必填由各欄位的規則檢查）。
+// 物件、陣列、true／false 轉成文字或數字後可能剛好通過檢查，寫進 Sheet 卻是奇怪的內容，所以先擋
+function hasValidType_(rule, value) {
+  if (value === undefined || value === null) return true;
+  if (rule.kind === 'tags') {
+    return (
+      Array.isArray(value) &&
+      value.every(function (tag) {
+        return typeof tag === 'string';
+      })
+    );
+  }
+  return typeof value === 'string' || typeof value === 'number';
+}
+
+// 文字去掉前後空白再驗證、寫入（前端送出前也會去掉），回傳新物件。
+// 長度是去掉空白後算的，寫入原本的值就能用大量空白超過上限
+function trimItem_(item) {
+  if (!item || typeof item !== 'object') return item;
+  var trimmed = Object.assign({}, item);
+  Object.keys(VALIDATION_RULES).forEach(function (field) {
+    var value = trimmed[field];
+    if (typeof value === 'string') trimmed[field] = value.trim();
+    else if (Array.isArray(value)) {
+      trimmed[field] = value
+        .map(function (tag) {
+          return typeof tag === 'string' ? tag.trim() : tag;
+        })
+        .filter(function (tag) {
+          return tag !== '';
+        });
+    }
+  });
+  return trimmed;
+}
+
 function isLeaveItem_(item) {
   return item && item.狀態 === LEAVE_RULES.status;
 }
@@ -599,7 +665,8 @@ function validateItem_(item) {
     var rule = rules[field];
     var value = item[field];
     var message;
-    if (rule.kind === 'leaveType') {
+    if (!hasValidType_(rule, value)) message = rule.label + '格式不正確';
+    else if (rule.kind === 'leaveType') {
       message = LEAVE_RULES.types.indexOf(String(value)) === -1 ? '請選擇' + rule.label : null;
     } else if (rule.kind === 'tags') message = validateTagsField_(rule, value);
     else if (rule.kind === 'number') message = validateNumberField_(rule, value);
@@ -630,7 +697,8 @@ function getOptions_() {
   OPTION_CATEGORIES.forEach(function (category) {
     var col = colMap[category];
     if (!col) return;
-    var seen = {};
+    // 沒有原型，選項跟內建屬性同名（例如 constructor）才不會被當成重複
+    var seen = Object.create(null);
     var list = [];
     values.forEach(function (row) {
       var v = row[col - 1];
@@ -1182,7 +1250,7 @@ function readGet_(params) {
 
     return jsonOutput_({ items: items });
   } catch (err) {
-    return jsonOutput_({ error: String(err) });
+    return unexpectedErrorOutput_(err);
   }
 }
 
@@ -1229,7 +1297,7 @@ function doPost(e) {
       lock.releaseLock();
     }
   } catch (err) {
-    return jsonOutput_({ error: String(err) });
+    return unexpectedErrorOutput_(err);
   }
 }
 
@@ -1263,7 +1331,7 @@ function handleAction_(body) {
 }
 
 function handleCreate_(item) {
-  item = applyLeaveFixedValues_(item);
+  item = applyLeaveFixedValues_(trimItem_(item));
   var errors = validateItem_(item);
   if (errors.length > 0) {
     return jsonOutput_({ error: errors.join('；') });
@@ -1298,6 +1366,9 @@ function handleCreate_(item) {
   return jsonOutput_({ item: created });
 }
 
+// 一次新增的筆數上限（src/mocks/handlers.ts 的 BATCH_MAX_ITEMS 手動同步）
+var BATCH_MAX_ITEMS = 100;
+
 // 一次新增多筆（前端「複製本日」用）：全部先驗證，任何一筆不合格、或任何一天的工時合計
 // （既有紀錄＋這批）超過 DAILY_HOURS_MAX，就整批退回、不寫入任何一筆。
 // 項次依陣列順序、照每日編號規則接續；新值同步寫回選項清單（請假列一樣略過）。
@@ -1307,9 +1378,12 @@ function handleBatchCreate_(items, replace) {
   if (!Array.isArray(items) || items.length === 0) {
     return jsonOutput_({ error: '沒有要新增的紀錄' });
   }
+  if (items.length > BATCH_MAX_ITEMS) {
+    return jsonOutput_({ error: '一次最多新增 ' + BATCH_MAX_ITEMS + ' 筆' });
+  }
 
   var prepared = items.map(function (item) {
-    return applyLeaveFixedValues_(item);
+    return applyLeaveFixedValues_(trimItem_(item));
   });
   var errors = [];
   prepared.forEach(function (item, i) {
@@ -1405,7 +1479,7 @@ function handleUpdate_(id, itemPatch) {
   var existing = rowToItem_(colMap, oldRowValues);
   // 項次一律由後端決定，忽略前端送來的值：工作日期沒改沿用原本的項次，改到別天下面再重新編號
   var merged = applyLeaveFixedValues_(
-    Object.assign({}, existing, itemPatch, { id: id, 項次: existing.項次 }),
+    trimItem_(Object.assign({}, existing, itemPatch, { id: id, 項次: existing.項次 })),
   );
 
   var errors = validateItem_(merged);
@@ -1609,4 +1683,10 @@ function jsonOutput_(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(
     ContentService.MimeType.JSON,
   );
+}
+
+// 沒預期到的錯誤：原文由 Google 決定，可能帶試算表 ID、網址裡的 token，只寫進執行記錄（token 遮掉），不回傳
+function unexpectedErrorOutput_(err) {
+  Logger.log('沒預期到的錯誤：' + String(err).replace(/id_token=[^&\s]+/g, 'id_token=***'));
+  return jsonOutput_({ error: '後端發生錯誤，請稍後再試' });
 }

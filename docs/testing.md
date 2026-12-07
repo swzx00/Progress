@@ -24,9 +24,10 @@
 | `tests/msw/*.spec.ts` | MSW 假後端跑後端共同規格 |
 | `tests/property/*.spec.ts` | 隨機輸入測試（fast-check）：日期字串、工時換算在任意輸入下都要成立的性質，以及前後端手動同步的規則（欄位驗證、請假驗證、工時設定驗證、工時合計訊息、搜尋比對）用隨機輸入比對前端與 `Code.gs`（見下方） |
 | `tests/export/*.spec.ts` | 匯出 Excel 的檔案內容：真的產生 .xlsx 再用 ExcelJS 讀回來，檢查分頁、欄位、日期儲存格、樣式，顏色跟 `tokens.scss` 淺色模式比對 |
-| `tests/apps-script/security-*.spec.ts` | 資安：每個 action × 每種身分與壞 token、公式注入與惡意輸入、回應不外洩秘密。新增 action 要補進 `security-helpers.ts`，不然會失敗。`it.fails` 是已知、還沒決定要不要修的問題，修好後會變紅，拿掉 `.fails` |
-| `tests/unit/security/xss.spec.ts`、`e2e/security.e2e.ts` | 資安：輸入的 HTML 只當文字顯示、不會執行；正式版不會啟動 MSW |
+| `tests/apps-script/security-*.spec.ts` | 資安：每個 action × 每種身分與壞 token、公式注入與惡意輸入、回應不外洩秘密。新增 action 要補進 `security-helpers.ts`，不然會失敗。還沒決定要不要修的問題用 `it.fails` 記著，修好後會變紅，拿掉 `.fails` |
+| `tests/unit/security/xss.spec.ts`、`e2e/security.e2e.ts` | 資安：輸入的 HTML 只當文字顯示、不會執行；正式版不會啟動 MSW、不能被嵌進別的網頁 |
 | `tests/unit/vite-plugins/production-html.spec.ts` | 正式站 `index.html` 的 CSP 與 app-commit |
+| `tests/unit/utils/embed-guard.spec.ts` | 防嵌入：判斷是不是被嵌入、說明畫面 |
 | `e2e/smoke.e2e.ts` | 部署後對正式站的冒煙測試（見下方） |
 | `e2e/*.e2e.ts` | Playwright 瀏覽器測試：RWD、深色模式、文字截斷、完整操作流程、無障礙（見下方） |
 | `src/testing/` | 測試用的假資料：`fixtures.ts`（`makeItem`／`makeRecent`，只覆寫測試在意的欄位）、`taiwan-calendar.ts`（產生一整年的假行事曆，可指定國定假日與補班日） |

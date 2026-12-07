@@ -9,7 +9,6 @@ import { ownerPost, seedBackend, snapshot } from './security-helpers';
  * 資安：惡意輸入。公式注入（內容以 = + - @ 開頭，Sheet 可能當成公式執行）、超長與大量資料、
  * 原型污染與型別混淆、自動填入的網址。
  * 假試算表不會執行公式，這裡檢查的是「寫入前儲存格有設成純文字格式（@）」，真的 Sheet 要實機確認。
- * it.fails 是已知、等使用者決定要不要修的問題：修好後那個測試會變紅，把 .fails 拿掉就好
  */
 const FORMULAS = [
   '=1+1',
@@ -129,15 +128,13 @@ describe.each(FORMULAS)('公式注入：%s', (formula) => {
     expect(formulaCells(backend)).toEqual([]);
   });
 
-  // 已知問題（低風險）：fillAutoFillCell_ 直接 setValue，對方的格子不是純文字格式。
-  // 只有擁有者在本日總結手動把內容改成這樣、按「填入」才會發生（自動執行的內容一定是「1.」或「請假」開頭）
-  it.fails('「填入」對方試算表：不會被當成公式（已知問題）', () => {
+  it('「填入」對方試算表：當文字寫入，不是公式；再填一次認得是一樣的內容', () => {
     const { backend, targetCell } = seedBackend();
-    const res = ownerPost(backend, { action: 'autoFillNow', date: DAY, text: formula });
-    // 沒寫進去是測試設定有問題：直接結束，it.fails 會報錯
-    if (res.status !== 'written') return;
-    const { value, format } = targetCell();
-    expect(format === '@' || String(value).startsWith("'")).toBe(true);
+    const fill = () => ownerPost(backend, { action: 'autoFillNow', date: DAY, text: formula });
+    expect(fill()).toEqual({ status: 'written' });
+    // 對方的儲存格格式不動
+    expect(targetCell()).toEqual({ value: formula, format: '' });
+    expect(fill()).toEqual({ status: 'unchanged' });
   });
 });
 
@@ -196,20 +193,30 @@ describe('超長、大量資料', () => {
     expect(snapshot(backend)).toBe(before);
   });
 
-  // 已知問題（低風險，只有擁有者能寫）：工時 0 或分散在不同天就沒有筆數上限
-  it.fails('整批新增有筆數上限（已知問題）', () => {
+  it('整批新增有筆數上限：工時 0 也一樣', () => {
     const { backend } = seedBackend();
+    const before = snapshot(backend);
     const items = Array.from({ length: 500 }, () => input({ 今日工時: 0 }));
     expect(ownerPost(backend, { action: 'batchCreate', items }).error).toEqual(expect.any(String));
+    expect(snapshot(backend)).toBe(before);
   });
 
-  // 已知問題（低風險，只有擁有者能寫）：檢查長度前先去掉前後空白，寫入的卻是原本的值
-  it.fails('前後塞大量空白不能繞過長度上限（已知問題）', () => {
-    const { backend } = seedBackend();
-    const item = input({ 工作目標: `${' '.repeat(10_000)}x` });
-    const saved = ownerPost(backend, { action: 'create', item }).item as
-      { 工作目標: string } | undefined;
-    expect((saved?.工作目標 ?? '').length).toBeLessThanOrEqual(500);
+  it('前後塞大量空白不能繞過長度上限：去掉空白才寫入', () => {
+    const { backend, itemId } = seedBackend();
+    const blank = ' '.repeat(10_000);
+    const item = {
+      ...input(),
+      工作目標: `${blank}x${blank}`,
+      專案Repo: [`${blank}repo`, blank],
+      今日工時: `${blank}1`,
+      預計期限: blank,
+    };
+    const cleaned = { 工作目標: 'x', 專案Repo: ['repo'], 今日工時: '1', 預計期限: '' };
+    expect(ownerPost(backend, { action: 'create', item }).item).toMatchObject(cleaned);
+    expect(ownerPost(backend, { action: 'update', id: itemId, item }).item).toMatchObject(cleaned);
+    const batch = ownerPost(backend, { action: 'batchCreate', items: [item] });
+    expect(batch.items).toMatchObject([cleaned]);
+    expect(snapshot(backend)).not.toContain(' '.repeat(100));
   });
 });
 
@@ -263,20 +270,30 @@ describe('原型污染、型別混淆', () => {
     expect(snapshot(backend)).toBe(before);
   });
 
-  // 已知問題（低風險，只有擁有者能寫）：驗證時先轉成文字或數字，物件、陣列會通過，寫進 Sheet 的內容是壞的
-  it.fails.each<[string, unknown]>([
+  it.each<[string, unknown]>([
     ['工作目標', {}],
     ['交辦單位', ['資訊部']],
     ['狀態', ['進行中']],
     ['今日工時', ['1']],
-  ])('%s 是物件或陣列（%j）：被拒絕（已知問題）', (field, value) => {
-    const { backend } = seedBackend();
-    const res = ownerPost(backend, { action: 'create', item: { ...input(), [field]: value } });
-    expect(res.error).toEqual(expect.any(String));
+    ['今日工時', true],
+    ['預計期限', []],
+    ['專案Repo', 'repo'],
+    ['專案Repo', [{}]],
+  ])('%s 的型別不對（%j）：被拒絕，不寫入', (field, value) => {
+    const { backend, itemId } = seedBackend();
+    const before = snapshot(backend);
+    const item = { ...input(), [field]: value };
+    for (const body of [
+      { action: 'create', item },
+      { action: 'update', id: itemId, item },
+      { action: 'batchCreate', items: [item] },
+    ]) {
+      expect(ownerPost(backend, body).error, body.action).toContain('格式不正確');
+    }
+    expect(snapshot(backend)).toBe(before);
   });
 
-  // 已知問題（不是漏洞）：getOptions_ 用 {} 記錄看過的值，跟內建屬性同名的選項會被當成重複、不顯示
-  it.fails.each(['constructor', 'toString'])('選項叫 %s 也要讀得到（已知問題）', (value) => {
+  it.each(['constructor', 'toString', '__proto__'])('選項叫 %s 也讀得到', (value) => {
     const { backend } = seedBackend();
     const res = ownerPost(backend, { action: 'addOption', category: '專案名稱', value });
     expect((res.options as Record<string, string[]>).專案名稱).toContain(value);
