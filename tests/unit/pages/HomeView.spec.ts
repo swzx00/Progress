@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { NDropdown } from 'naive-ui';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ref } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 
@@ -12,12 +12,22 @@ import { todayString } from '@/utils/date';
 import HomeView from '@/pages/HomeView.vue';
 
 /**
- * HomeView 的流程測試：存檔、刪除、複製本日、項次調整失敗時怎麼處理（登入錯誤關閉畫面並登出，
+ * HomeView 的流程測試：依登入與權限切換畫面（沒登入只有登入畫面、沒有權限、只能檢視、可以管理），
+ * 存檔、刪除、複製本日、項次調整失敗時怎麼處理（登入錯誤關閉畫面並登出，
  * 其他錯誤保留畫面讓使用者重試），以及複製本日的工時檢查與覆蓋確認。
  * API、登入、Toast 都換成假的；子元件換成空殼，用 $emit 模擬使用者在子元件裡的操作
  */
 const mocks = vi.hoisted(() => ({
   idToken: null as unknown as Ref<string | null>,
+  userEmail: null as unknown as Ref<string | null>,
+  loggedIn: null as unknown as Ref<boolean>,
+  canView: null as unknown as Ref<boolean>,
+  canEdit: null as unknown as Ref<boolean>,
+  roleStatus: null as unknown as Ref<string>,
+  fetchRole: vi.fn(),
+  errorCode: null as unknown as Ref<string | null>,
+  clearItemsCache: vi.fn(),
+  resetOptions: vi.fn(),
   items: null as unknown as Ref<WorkItem[]>,
   loading: null as unknown as Ref<boolean>,
   error: null as unknown as Ref<string | null>,
@@ -48,12 +58,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/composables/useGoogleAuth', async () => {
   const { ref: vueRef, computed } = await import('vue');
   mocks.idToken = vueRef<string | null>('token');
+  mocks.userEmail = vueRef<string | null>('owner@example.com');
+  mocks.loggedIn = vueRef(true);
+  mocks.canView = vueRef(true);
+  mocks.canEdit = vueRef(true);
+  mocks.roleStatus = vueRef('ready');
   return {
     useGoogleAuth: () => ({
       idToken: mocks.idToken,
-      userEmail: vueRef('swzx00@gmail.com'),
-      isLoggedIn: computed(() => true),
-      isAuthorized: computed(() => true),
+      userEmail: mocks.userEmail,
+      isLoggedIn: computed(() => mocks.loggedIn.value),
+      canView: computed(() => mocks.canView.value),
+      canEdit: computed(() => mocks.canEdit.value),
+      roleStatus: mocks.roleStatus,
+      fetchRole: mocks.fetchRole,
       renderSignInButton: vi.fn(),
       signOut: mocks.signOut,
       clearLogin: mocks.clearLogin,
@@ -71,8 +89,10 @@ vi.mock('@/composables/useWorkItems', async (importOriginal) => {
   mocks.items = vueRef<WorkItem[]>([]);
   mocks.loading = vueRef(false);
   mocks.error = vueRef<string | null>(null);
+  mocks.errorCode = vueRef<string | null>(null);
   return {
     ApiError: actual.ApiError,
+    clearItemsCache: mocks.clearItemsCache,
     fetchDaySummary: mocks.fetchDaySummary,
     searchItems: mocks.searchItems,
     prefetchByDate: mocks.prefetchByDate,
@@ -81,6 +101,7 @@ vi.mock('@/composables/useWorkItems', async (importOriginal) => {
       items: mocks.items,
       loading: mocks.loading,
       error: mocks.error,
+      errorCode: mocks.errorCode,
       fetchByDate: mocks.fetchByDate,
       fetchRange: mocks.fetchRange,
       createItem: mocks.createItem,
@@ -101,6 +122,7 @@ vi.mock('@/composables/useOptions', async () => {
       themeMode: mocks.savedThemeMode,
       fetchOptions: mocks.fetchOptions,
       saveThemeMode: mocks.saveThemeMode,
+      resetOptions: mocks.resetOptions,
     }),
   };
 });
@@ -159,6 +181,9 @@ const stubNames = [
 
 let router: Router;
 
+// 登入狀態的假 ref 是所有案例共用的，前一個案例的畫面不卸載就會跟著反應
+enableAutoUnmount(afterEach);
+
 /** path 是打開頁面時的網址（例如 /?date=2026-09-01），用來測 ?date= 開到指定日期 */
 const mountView = async (path = '/'): Promise<VueWrapper> => {
   router = createRouter({
@@ -211,6 +236,12 @@ const savePayload = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.idToken.value = 'token';
+  mocks.userEmail.value = 'owner@example.com';
+  mocks.loggedIn.value = true;
+  mocks.canView.value = true;
+  mocks.canEdit.value = true;
+  mocks.roleStatus.value = 'ready';
+  mocks.errorCode.value = null;
   mocks.items.value = dayItems();
   mocks.loading.value = false;
   mocks.error.value = null;
@@ -304,6 +335,136 @@ describe('樣式設定跨裝置同步', () => {
     expect(mocks.setThemeMode).toHaveBeenCalledWith('dark');
     expect(mocks.showToast).toHaveBeenCalledWith('樣式沒有同步到其他裝置：網路錯誤');
     expect(mocks.clearLogin).not.toHaveBeenCalled();
+  });
+});
+
+describe('登入與權限', () => {
+  /** 沒有任何讀取請求（含預先讀取、搜尋） */
+  const expectNoReads = (): void => {
+    expect(mocks.fetchByDate).not.toHaveBeenCalled();
+    expect(mocks.fetchRange).not.toHaveBeenCalled();
+    expect(mocks.prefetchByDate).not.toHaveBeenCalled();
+    expect(mocks.prefetchRange).not.toHaveBeenCalled();
+    expect(mocks.searchItems).not.toHaveBeenCalled();
+    expect(mocks.fetchOptions).not.toHaveBeenCalled();
+  };
+
+  const signedOut = (): void => {
+    mocks.idToken.value = null;
+    mocks.userEmail.value = null;
+    mocks.loggedIn.value = false;
+    mocks.canView.value = false;
+    mocks.canEdit.value = false;
+    mocks.roleStatus.value = 'idle';
+  };
+
+  it('沒登入：只顯示登入畫面，不送任何讀取請求', async () => {
+    signedOut();
+    const wrapper = await mountView('/?date=2026-10-09&q=官網');
+    expect(wrapper.find('.home-view__gate').text()).toContain('請使用 Google 帳號登入');
+    expect(wrapper.find('.home-view__signin').exists()).toBe(true);
+    expect(exists(wrapper, 'DateNav')).toBe(false);
+    expect(exists(wrapper, 'WorkItemTable')).toBe(false);
+    expectNoReads();
+  });
+
+  it('自動登入還沒有結果：顯示登入中，不閃登入畫面', async () => {
+    signedOut();
+    mocks.tryAutoLogin.mockReturnValue(new Promise(() => undefined));
+    const wrapper = await mountView();
+    expect(wrapper.findComponent({ name: 'AppLoading' }).props('label')).toBe('登入中…');
+    expect(wrapper.find('.home-view__gate').exists()).toBe(false);
+  });
+
+  it('還在確認權限：顯示確認中，不送讀取請求', async () => {
+    mocks.canView.value = false;
+    mocks.canEdit.value = false;
+    mocks.roleStatus.value = 'loading';
+    const wrapper = await mountView();
+    expect(wrapper.findComponent({ name: 'AppLoading' }).props('label')).toBe('確認權限中…');
+    expectNoReads();
+  });
+
+  it('確認權限失敗：可以重新載入', async () => {
+    mocks.canView.value = false;
+    mocks.canEdit.value = false;
+    mocks.roleStatus.value = 'error';
+    const wrapper = await mountView();
+    expect(wrapper.find('.home-view__error').text()).toContain('無法確認帳號權限');
+    await wrapper.find('.home-view__error button').trigger('click');
+    expect(mocks.fetchRole).toHaveBeenCalled();
+    expectNoReads();
+  });
+
+  it('不在白名單：顯示沒有檢視權限與登出，不送讀取請求', async () => {
+    mocks.userEmail.value = 'stranger@example.com';
+    mocks.canView.value = false;
+    mocks.canEdit.value = false;
+    const wrapper = await mountView();
+    const gate = wrapper.find('.home-view__gate');
+    expect(gate.text()).toContain('stranger@example.com');
+    expect(gate.text()).toContain('沒有檢視權限');
+    await gate.find('button').trigger('click');
+    expect(mocks.signOut).toHaveBeenCalled();
+    expectNoReads();
+  });
+
+  it('白名單的人：唯讀的表格，沒有新增／請假／工具，不讀擁有者的樣式設定', async () => {
+    mocks.userEmail.value = 'viewer@example.com';
+    mocks.canEdit.value = false;
+    const wrapper = await mountView();
+    expect(mocks.fetchByDate).toHaveBeenCalledWith(today);
+    expect(wrapper.findComponent({ name: 'WorkItemTable' }).props('editable')).toBe(false);
+    expect(wrapper.find('[aria-label="新增"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="請假"]').exists()).toBe(false);
+    expect(wrapper.find('.home-view__tools-btn').exists()).toBe(false);
+    expect(wrapper.find('.home-view__email').text()).toBe('viewer@example.com');
+    expect(mocks.fetchOptions).not.toHaveBeenCalled();
+  });
+
+  it('拿到檢視權限後才讀資料、執行網址帶的搜尋', async () => {
+    mocks.canView.value = false;
+    mocks.canEdit.value = false;
+    mocks.roleStatus.value = 'loading';
+    mocks.searchItems.mockResolvedValue({ items: [], total: 0 });
+    await mountView('/?q=官網');
+    expectNoReads();
+    expect(router.currentRoute.value.query).toEqual({ q: '官網' });
+
+    mocks.canView.value = true;
+    mocks.roleStatus.value = 'ready';
+    await flushPromises();
+    expect(mocks.fetchByDate).toHaveBeenCalledWith(today);
+    expect(mocks.searchItems).toHaveBeenCalledWith({ keyword: '官網' });
+  });
+
+  it('讀取被以 FORBIDDEN 退回（例如被移出白名單）：重新問權限', async () => {
+    await mountView();
+    mocks.errorCode.value = 'FORBIDDEN';
+    await flushPromises();
+    expect(mocks.fetchRole).toHaveBeenCalled();
+    expect(mocks.clearLogin).not.toHaveBeenCalled();
+  });
+
+  it('讀取被以 UNAUTHORIZED 退回：清掉登入', async () => {
+    await mountView();
+    mocks.errorCode.value = 'UNAUTHORIZED';
+    await flushPromises();
+    expect(mocks.clearLogin).toHaveBeenCalled();
+  });
+
+  it('搜尋被以 FORBIDDEN 退回：重新問權限', async () => {
+    mocks.searchItems.mockRejectedValue(new ApiError('這個帳號沒有權限', 'FORBIDDEN'));
+    await mountView('/?q=官網');
+    expect(mocks.fetchRole).toHaveBeenCalled();
+  });
+
+  it('換帳號、登出：清掉上一個人讀過的資料', async () => {
+    await mountView();
+    mocks.userEmail.value = 'viewer@example.com';
+    await flushPromises();
+    expect(mocks.clearItemsCache).toHaveBeenCalledTimes(1);
+    expect(mocks.resetOptions).toHaveBeenCalledTimes(1);
   });
 });
 
