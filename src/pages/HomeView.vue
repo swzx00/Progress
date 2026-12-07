@@ -783,6 +783,8 @@ const onWorkHoursUnauthorized = (): void => {
   <div class="home-view" :style="{ '--sticky-offset': `${dateNavHeight}px` }">
     <header ref="headerEl" class="home-view__header">
       <h1 class="home-view__title">工作進度</h1>
+      <!-- 只給能檢視、不能編輯的帳號（白名單）看 -->
+      <span v-if="canView && !canEdit" class="home-view__badge">唯讀模式</span>
       <NDropdown trigger="click" :options="themeOptions" @select="onThemeSelect">
         <button
           type="button"
@@ -1181,6 +1183,15 @@ const onWorkHoursUnauthorized = (): void => {
     font-weight: 700;
     color: var(--color-black-800);
     word-break: keep-all;
+  }
+
+  &__badge {
+    padding: 2px 10px;
+    font-size: 12px;
+    color: var(--color-black-500);
+    word-break: keep-all;
+    border: 1px solid var(--color-black-100);
+    border-radius: 999px;
   }
 
   &__theme-btn {
