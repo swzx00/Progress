@@ -2,6 +2,8 @@ name: 部署正式站
 
 # push main 時檢查、建置，並用 GitHub 官方的 Pages action 部署（不再使用 gh-pages 分支）。
 # repo 的 Settings → Pages → Source 必須設成「GitHub Actions」。
+# 冒煙測試失敗時會推 LINE（重用後端那組 token）：這個 workflow 只在 push main／手動觸發、不吃 fork PR，
+# 所以用 secret 不會外洩（跟 ci.yml「不使用 secret」的限制不同）。沒設 secret 時略過，GitHub 本來就會寄失敗信。
 
 on:
   push:
@@ -99,3 +101,30 @@ jobs:
           # 等正式站換成這一版才開始測
           SMOKE_COMMIT: ${{ github.sha }}
         run: npm run test:smoke
+
+      # 冒煙測試失敗時推 LINE：重用後端那組 token，需在 repo 的 Actions secrets 設 LINE_CHANNEL_ACCESS_TOKEN、LINE_USER_ID。
+      # 成功不推；沒設 secret 時略過（不讓缺 secret 變成另一個失敗）。token 只透過 env 傳入、不寫進 log
+      - name: 失敗時推 LINE
+        if: failure()
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          if [ -z "${LINE_CHANNEL_ACCESS_TOKEN}" ] || [ -z "${LINE_USER_ID}" ]; then
+            echo '未設定 LINE_CHANNEL_ACCESS_TOKEN／LINE_USER_ID，略過 LINE 通知（GitHub 會寄失敗信）'
+            exit 0
+          fi
+          TEXT="$(printf '⚠️ Progress 正式站冒煙測試失敗\ncommit：%s\n請確認是否回滾：%s' "${COMMIT_SHA}" "${RUN_URL}")"
+          payload="$(jq -n --arg to "$LINE_USER_ID" --arg text "$TEXT" \
+            '{to: $to, messages: [{type: "text", text: $text}]}')"
+          code="$(curl -sS -o /tmp/line_resp.txt -w '%{http_code}' --max-time 30 -X POST \
+            'https://api.line.me/v2/bot/message/push' \
+            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer ${LINE_CHANNEL_ACCESS_TOKEN}" \
+            --data-binary "$payload")" || true
+          echo "LINE push HTTP ${code}"
+          if [ "${code}" != '200' ]; then
+            echo "::warning::LINE 通知沒有送出（HTTP ${code}）；請改看 GitHub 的失敗信"
+          fi
