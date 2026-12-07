@@ -98,6 +98,7 @@
   | 搜尋欄寬度 | `DateNav` 的 `--switcher-width` ↔ 日期切換按鈕與日期選擇器寬度 |
 
   `npm run build:gs`（把 JSON 轉成 `schema.gs`）與 clasp 都還沒做，`Code.gs` 目前手動貼到 Apps Script 編輯器部署
+- **新增外部資源（script、字型、圖片、API 網域）要同步改 CSP**：`vite-plugins/production-html.ts` 的 `CSP_DIRECTIVES`。CSP 只在正式建置加上，本機 `npm run dev` 測不出來，漏改正式站會被瀏覽器擋下，細節見 [docs/dev-tooling.md](docs/dev-tooling.md)
 - **不要用 `v-html`** 顯示使用者輸入的內容
 
 
@@ -162,6 +163,8 @@ tests/                     # 所有 Vitest 測試（不放在 src/ 裡），細�
   unit/                    # 單元、元件測試，資料夾結構照 src/（例如 tests/unit/components/DateNav.spec.ts）
   apps-script/、backend/、msw/、property/、export/  # 前後端一致性、後端共同規格、隨機輸入、匯出檔案內容
 e2e/                       # Playwright 瀏覽器測試
+vite-plugins/
+  production-html.ts       # 正式建置時在 index.html 加上 CSP 與 commit（app-commit）
 shared/
   validation-schema.json   # 前後端共用的驗證規則來源（唯一事實來源）
 apps-script/                # Apps Script 原始碼版控（clasp 尚未設定，目前手動貼到編輯器）
