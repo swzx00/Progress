@@ -91,7 +91,7 @@ const convert = (rows: LegacyRow[], date = '2026/10/09') =>
 
 const sheet = (name: string): FakeSheet | null => backend.spreadsheet.getSheetByName(name);
 const dayItems = (date: string): WorkItem[] =>
-  backend.doGet({ date }).items as unknown as WorkItem[];
+  backend.read({ date }).items as unknown as WorkItem[];
 
 beforeEach(() => {
   backend = loadCodeGsBackend({}, { extraFiles: ['LegacyImport.gs'] });
@@ -517,7 +517,7 @@ describe('正式匯入（runLegacyImport）', () => {
       },
     }).item as WorkItem;
     post({ action: 'create', item: { ...created, 工作目標: '要刪的' } });
-    const toDelete = (backend.doGet({ date: '2026/10/01' }).items as WorkItem[])[1]!;
+    const toDelete = (backend.read({ date: '2026/10/01' }).items as WorkItem[])[1]!;
     post({ action: 'delete', id: toDelete.id });
     ['A1', 'A2', 'A3'].forEach((value) =>
       post({ action: 'addOption', category: '交辦單位', value }),
@@ -534,7 +534,7 @@ describe('正式匯入（runLegacyImport）', () => {
     fn('previewLegacyImport')();
     fn('runLegacyImport')();
 
-    expect(backend.doGet({ date: '2026/10/01' }).items).toEqual([]);
+    expect(backend.read({ date: '2026/10/01' }).items).toEqual([]);
     const items = dayItems('2026/10/09');
     expect(items.map((i) => [i.項次, i.工作目標, i.狀態])).toEqual([
       [1, '首頁切版', '進行中'],
@@ -551,7 +551,7 @@ describe('正式匯入（runLegacyImport）', () => {
     expect(dayItems('2026/10/08')).toHaveLength(1);
 
     // 選項清單：整欄換掉（次數相同照日期先後），原本比較長的欄位不殘留舊值
-    const options = backend.doGet({ type: 'options' }).options as Record<string, string[]>;
+    const options = backend.read({ type: 'options' }).options as Record<string, string[]>;
     expect(options).toEqual({
       交辦單位: ['行銷部', '資訊部'],
       交辦人員: ['王小明'],
@@ -605,7 +605,7 @@ describe('正式匯入（runLegacyImport）', () => {
       工作目標: '0123',
       處理內容: '12:30',
     });
-    const options = backend.doGet({ type: 'options' }).options as Record<string, string[]>;
+    const options = backend.read({ type: 'options' }).options as Record<string, string[]>;
     expect(options.交辦單位).toEqual(['11111']);
   });
 

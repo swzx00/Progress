@@ -102,7 +102,7 @@ describe('自動填入設定', () => {
       url: '',
       name: '',
     });
-    expect(backend.doGet({ type: 'options' })).not.toHaveProperty('autoFill');
+    expect(backend.read({ type: 'options' })).not.toHaveProperty('autoFill');
   });
 
   it('儲存後讀得回來，存在選項清單的「自動填入設定」欄（純文字）', () => {

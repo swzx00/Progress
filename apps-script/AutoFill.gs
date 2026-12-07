@@ -2,7 +2,7 @@
  * 「工作進度」自動填入：每個工作日把當天的本日總結填進別人的試算表（規則見 docs/auto-fill.md）。
  *
  * 跟 Code.gs 放在同一個 Apps Script 專案（共用全域）：這裡用到 Code.gs 的讀寫工具（getSpreadsheet_、readDay_、
- * getWorkHours_、isLeaveItem_…）與常數（OWNER_EMAIL、WORK_HOURS_DAILY_STANDARD、LOCK_WAIT_MS…）；
+ * getWorkHours_、isLeaveItem_…）與常數（WORK_HOURS_DAILY_STANDARD、LOCK_WAIT_MS…）；
  * Code.gs 的 doPost 驗證登入、拿鎖後，把 getAutoFillSetting／saveAutoFillSetting／autoFillNow 轉到這裡。
  *
  * 部署：
@@ -13,7 +13,7 @@
  *   4. 通知用 LINE（Messaging API）：「專案設定」→「指令碼屬性」新增 LINE_CHANNEL_ACCESS_TOKEN（long-lived 的
  *      Channel access token，是密鑰，不要寫進程式碼或 Sheet）與 LINE_USER_ID（LINE Developers「Basic settings」的
  *      Your user ID），手機 LINE 要先把官方帳號加為好友；編輯器執行 testAutoFillNotify() 確認收得到。
- *      沒設定或推播失敗時改寄信給 OWNER_EMAIL
+ *      沒設定或推播失敗時改寄信給擁有者（Code.gs 的指令碼屬性 OWNER_EMAIL）
  */
 
 // ===== 常數 =====
@@ -21,7 +21,7 @@
 // 自動填入（使用者決定）：每個工作日 16:00～17:00 之間，把當天的工作紀錄照「本日總結」的規則整理成文字，
 // 填進別人的試算表（每月一個「年＋月」分頁、第 2 列是日期、B 欄是姓名、一人一天一格）。
 // 設定存在「選項清單」分頁的「自動填入設定」欄，第 2～4 列依序是啟用（TRUE／FALSE）、試算表網址、姓名，純文字格式。
-// 網址是別人的試算表，不從公開的 doGet 回傳，只能登入後用 doPost 的 getAutoFillSetting 讀。
+// 網址是別人的試算表，不放進讀取 action（白名單的人看得到那些），只有擁有者能用 getAutoFillSetting 讀。
 // 驗證規則手動同步自前端 src/utils/auto-fill.ts 的 validateAutoFillSetting
 var AUTO_FILL_HEADER = '自動填入設定';
 var AUTO_FILL_ROWS = 3;
@@ -363,8 +363,10 @@ function sendAutoFillNotice_(title, body, links) {
   var lineError = pushAutoFillLine_(buildLineText_(title, body, links));
   if (!lineError) return 'line';
   Logger.log('LINE 通知沒有送出，改寄信：' + lineError);
+  var owner = getOwnerEmail_();
+  if (!owner) throw new Error('LINE 通知沒有送出（' + lineError + '），也沒有設定指令碼屬性 OWNER_EMAIL，無法改寄信');
   MailApp.sendEmail(
-    OWNER_EMAIL,
+    owner,
     title,
     body + (links ? '\n\n' + links : '') + '\n\n（LINE 通知沒有送出：' + lineError + '，改用 Email 通知）'
   );
@@ -424,7 +426,7 @@ function testAutoFillNotify() {
     ]),
     autoFillLinks_(date)
   );
-  Logger.log(channel === 'line' ? '已用 LINE 送出' : 'LINE 沒有送出，已改寄信到 ' + OWNER_EMAIL);
+  Logger.log(channel === 'line' ? '已用 LINE 送出' : 'LINE 沒有送出，已改寄信到 ' + getOwnerEmail_());
 }
 
 function sameCellText_(a, b) {

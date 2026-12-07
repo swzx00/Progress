@@ -15,10 +15,30 @@ import { loadCodeGs } from '../apps-script/load-code-gs';
  * 每個測試都要拿到一個全新的後端（資料是空的或只有預設值），日期用 2099 年避開 MSW 的預設資料
  */
 export interface BackendClient {
-  /** 回應一律 HTTP 200，這裡直接回傳解析好的 JSON；body 沒帶 idToken 時用擁有者本人的 'token' */
+  /** 回應一律 HTTP 200，這裡直接回傳解析好的 JSON */
   post: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** 已停用的 doGet（GET 請求） */
   get: (params: Record<string, string>) => Promise<Record<string, unknown>>;
 }
+
+/** 假的 ID Token（Code.gs 的測試、MSW 都認得）：擁有者、白名單的檢視者、不在白名單的人 */
+export const OWNER_TOKEN = 'token';
+export const VIEWER_TOKEN = 'viewer-token';
+export const STRANGER_TOKEN = 'stranger-token';
+
+/** 讀取參數（舊的 doGet 格式：type／date／from／to／q／field）→ doPost 的讀取 action */
+export const readBody = (params: Record<string, string>): Record<string, unknown> => {
+  const { type, ...rest } = params;
+  const action =
+    type === 'options'
+      ? 'getOptions'
+      : type === 'range'
+        ? 'getRange'
+        : type === 'search'
+          ? 'search'
+          : 'getDay';
+  return { action, ...rest };
+};
 
 export const DAY = '2099/01/05';
 export const OTHER_DAY = '2099/01/06';
@@ -51,8 +71,10 @@ const expectCodeGsMessage = (message: unknown): void => {
 };
 
 export const describeBackendContract = (getClient: () => BackendClient): void => {
-  const post = (body: Record<string, unknown>) => getClient().post({ idToken: 'token', ...body });
-  const get = (params: Record<string, string>) => getClient().get(params);
+  const post = (body: Record<string, unknown>) =>
+    getClient().post({ idToken: OWNER_TOKEN, ...body });
+  /** 用擁有者的 token 打讀取 action */
+  const get = (params: Record<string, string>) => post(readBody(params));
 
   const create = async (overrides: Partial<WorkItem> = {}): Promise<WorkItem> =>
     (await post({ action: 'create', item: input(overrides) })).item as WorkItem;
@@ -67,6 +89,13 @@ export const describeBackendContract = (getClient: () => BackendClient): void =>
     it('沒有 idToken 回 UNAUTHORIZED', async () => {
       const data = await post({ idToken: '', action: 'delete', id: 'x' });
       expect(data.code).toBe('UNAUTHORIZED');
+      expectCodeGsMessage(data.error);
+    });
+
+    it('doGet 已停用：一律回 UNAUTHORIZED', async () => {
+      const data = await getClient().get({ date: DAY });
+      expect(data.code).toBe('UNAUTHORIZED');
+      expect(data).not.toHaveProperty('items');
       expectCodeGsMessage(data.error);
     });
 
@@ -525,7 +554,71 @@ export const describeBackendContract = (getClient: () => BackendClient): void =>
     });
   });
 
+  describe('權限（同 Code.gs 的 getRole_）', () => {
+    const READS: Record<string, unknown>[] = [
+      { action: 'getDay', date: DAY },
+      { action: 'getRange', from: DAY, to: OTHER_DAY },
+      { action: 'search', q: 'A' },
+      { action: 'getOptions' },
+    ];
+
+    it('whoami：回傳各自的權限，沒有權限也照常回答', async () => {
+      expect(await post({ action: 'whoami' })).toMatchObject({ canView: true, canEdit: true });
+      expect(await post({ idToken: VIEWER_TOKEN, action: 'whoami' })).toMatchObject({
+        canView: true,
+        canEdit: false,
+      });
+      const stranger = await post({ idToken: STRANGER_TOKEN, action: 'whoami' });
+      expect(stranger).toMatchObject({ canView: false, canEdit: false });
+      expect(stranger.error).toBeUndefined();
+      expect((await post({ idToken: '', action: 'whoami' })).code).toBe('UNAUTHORIZED');
+    });
+
+    it('沒登入：讀取都回 UNAUTHORIZED', async () => {
+      for (const body of READS) {
+        expect((await post({ ...body, idToken: '' })).code).toBe('UNAUTHORIZED');
+      }
+    });
+
+    it('檢視者：讀得到資料，不含自動填入設定', async () => {
+      await create({ 工作目標: 'A' });
+      const day = await post({ idToken: VIEWER_TOKEN, action: 'getDay', date: DAY });
+      expect((day.items as WorkItem[]).map((item) => item.工作目標)).toEqual(['A']);
+      for (const body of READS) {
+        expect((await post({ ...body, idToken: VIEWER_TOKEN })).error).toBeUndefined();
+      }
+      expect(await post({ idToken: VIEWER_TOKEN, action: 'getOptions' })).not.toHaveProperty(
+        'autoFill',
+      );
+    });
+
+    it('檢視者：不能寫入、不能讀自動填入設定（FORBIDDEN）', async () => {
+      const writes: Record<string, unknown>[] = [
+        { action: 'create', item: input() },
+        { action: 'saveThemeMode', themeMode: 'dark' },
+        { action: 'addOption', category: '交辦單位', value: '新單位' },
+        { action: 'getAutoFillSetting' },
+      ];
+      for (const body of writes) {
+        const res = await post({ ...body, idToken: VIEWER_TOKEN });
+        expect(res.code).toBe('FORBIDDEN');
+        expectCodeGsMessage(res.error);
+      }
+      expect(await dayItems()).toEqual([]);
+    });
+
+    it('不在白名單：讀取、寫入都回 FORBIDDEN', async () => {
+      for (const body of [...READS, { action: 'create', item: input() }]) {
+        expect((await post({ ...body, idToken: STRANGER_TOKEN })).code).toBe('FORBIDDEN');
+      }
+    });
+  });
+
   describe('讀取', () => {
+    it('getDay 沒帶 date：訊息同 Code.gs', async () => {
+      expectCodeGsMessage((await post({ action: 'getDay' })).error);
+    });
+
     it('range 的錯誤訊息同 Code.gs', async () => {
       const bad = await get({ type: 'range', from: '2099/02/30', to: '2099/03/01' });
       expectCodeGsMessage(bad.error);
