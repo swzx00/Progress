@@ -1,8 +1,11 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
-import { ApiError } from '@/composables/useWorkItems';
-
-const ALLOWED_EMAILS = ['swzx00@gmail.com'];
+import {
+  ApiError,
+  postApi,
+  setReadTokenProvider,
+  type DoPostResponse,
+} from '@/composables/useWorkItems';
 
 interface GoogleCredentialResponse {
   credential: string;
@@ -43,7 +46,10 @@ declare global {
  * Cookie 保管，這邊只拿一小時就失效的 token。
  *
  * localStorage 只記一個「這個瀏覽器登入過、沒按登出」的標記（AUTO_LOGIN_HINT_KEY，值只有 '1'，不是憑證），
- * 有這個標記才在載入時嘗試自動登入；沒有的話（路過看唯讀畫面的人、按過登出）不跳 Google 的登入提示。
+ * 有這個標記才在載入時嘗試自動登入；沒有的話（第一次來的人、按過登出）不跳 Google 的登入提示，只顯示登入畫面。
+ *
+ * 能看什麼由後端決定：登入後打 whoami 拿權限（canView：擁有者或白名單裡的人；canEdit：擁有者），
+ * 前端只依結果決定顯示什麼畫面，真正把關在後端 doPost
  *
  * 同一個瀏覽器開好幾個分頁時，用 BroadcastChannel 在分頁之間傳 token（一樣只在記憶體）：一個分頁拿到新 token
  * 就傳給其他分頁，續期時先跟其他分頁要，要不到才呼叫 prompt()。Google 自動登入兩次至少隔 10 分鐘，
@@ -142,9 +148,31 @@ const userEmail = computed<string | null>(() => {
 });
 
 const isLoggedIn = computed(() => idToken.value !== null);
-const isAuthorized = computed(
-  () => isLoggedIn.value && !!userEmail.value && ALLOWED_EMAILS.includes(userEmail.value),
-);
+
+/** 後端 whoami 回傳的權限 */
+interface Role {
+  canView: boolean;
+  canEdit: boolean;
+}
+
+interface WhoamiResponse extends DoPostResponse {
+  canView?: boolean;
+  canEdit?: boolean;
+}
+
+/** 權限的狀態：idle 沒登入、loading 問後端中、ready 拿到了、error 問不到（網路錯誤等，可以重試） */
+type RoleStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+const role = ref<Role | null>(null);
+const roleStatus = ref<RoleStatus>('idle');
+/** 可以檢視（擁有者或白名單裡的人） */
+const canView = computed(() => isLoggedIn.value && role.value?.canView === true);
+/** 可以新增、編輯、刪除（擁有者） */
+const canEdit = computed(() => isLoggedIn.value && role.value?.canEdit === true);
+/** 舊名稱，等於 canEdit（顯示管理功能） */
+const isAuthorized = canEdit;
+/** 正在續期（續期中不背景預讀） */
+const refreshing = ref(false);
 
 let scriptLoadPromise: Promise<void> | null = null;
 
@@ -170,6 +198,7 @@ let pendingRefresh: { promise: Promise<boolean>; resolve: (ok: boolean) => void 
 const settleRefresh = (ok: boolean): void => {
   pendingRefresh?.resolve(ok);
   pendingRefresh = null;
+  refreshing.value = false;
 };
 
 /** 分頁之間傳的訊息：request 跟其他分頁要 token、token 送出 token（附時鐘差）、signout 使用者按了登出 */
@@ -251,6 +280,7 @@ const refreshLogin = (): Promise<boolean> => {
     resolve = r;
   });
   pendingRefresh = { promise, resolve };
+  refreshing.value = true;
   const timeout = setTimeout(() => settleRefresh(false), REFRESH_TIMEOUT_MS);
   void promise.then(() => clearTimeout(timeout));
 
@@ -276,7 +306,7 @@ const refreshLogin = (): Promise<boolean> => {
 /**
  * 重新整理、重開分頁時自動登入：只有這個瀏覽器登入過、沒按登出（有 AUTO_LOGIN_HINT_KEY）才嘗試，
  * 這時才載入 Google 登入腳本，先跟其他分頁要 token，要不到才呼叫 prompt()。
- * 拿不到（被 10 分鐘冷卻擋下、無痕模式、沒登入 Google）就維持唯讀畫面，右上角照常有登入按鈕，不顯示錯誤
+ * 拿不到（被 10 分鐘冷卻擋下、無痕模式、沒登入 Google）就維持登入畫面，不顯示錯誤
  */
 const tryAutoLogin = async (): Promise<boolean> => {
   if (idToken.value || !readHint()) return false;
@@ -305,7 +335,7 @@ const renderSignInButton = async (el: HTMLElement, dark = false): Promise<void> 
 };
 
 /**
- * 登入失效（續期失敗、後端回 UNAUTHORIZED）：清掉 token 回到唯讀畫面，但保留自動登入，
+ * 登入失效（續期失敗、後端回 UNAUTHORIZED）：清掉 token 回到登入畫面，但保留自動登入，
  * 下次重新整理還能自動登入回來（不是使用者自己要登出）
  */
 const clearLogin = (): void => {
@@ -349,6 +379,48 @@ const withLoginRetry = async <T>(token: string, run: (token: string) => Promise<
   }
 };
 
+/**
+ * 問後端目前登入的人有哪些權限（whoami）。登入失效（UNAUTHORIZED）就清掉登入；其他錯誤記成 error，
+ * 畫面可以讓使用者重試。問到一半換了帳號或登出，就不採用這次的結果
+ */
+const fetchRole = async (): Promise<void> => {
+  const token = idToken.value;
+  const email = userEmail.value;
+  if (!token) return;
+  roleStatus.value = 'loading';
+  try {
+    const data = await withLoginRetry(token, (t) =>
+      postApi<WhoamiResponse>(t, { action: 'whoami' }),
+    );
+    if (userEmail.value !== email) return;
+    role.value = { canView: data.canView === true, canEdit: data.canEdit === true };
+    roleStatus.value = 'ready';
+  } catch (e) {
+    if (userEmail.value !== email) return;
+    if (e instanceof ApiError && e.code === 'UNAUTHORIZED') {
+      clearLogin();
+      return;
+    }
+    roleStatus.value = 'error';
+  }
+};
+
+// 換了帳號（含登入、登出）才重新問權限；同一個人續期拿到新 token 不用再問
+watch(userEmail, (email, previous) => {
+  if (email === previous) return;
+  role.value = null;
+  roleStatus.value = email ? 'loading' : 'idle';
+  if (email) void fetchRole();
+});
+
+// 讀取 API 用的 token（useWorkItems 的 readApi）：快過期先續期，續期失敗就清掉登入
+setReadTokenProvider({
+  getToken: async () => ((await ensureFreshLogin()) ? idToken.value : null),
+  renewToken: async () => ((await refreshLogin()) ? idToken.value : null),
+  canPrefetch: () =>
+    canView.value && !refreshing.value && !!idToken.value && !isTokenExpired(idToken.value),
+});
+
 if (channel) {
   channel.onmessage = ({ data }: MessageEvent<AuthMessage>) => {
     if (data.type === 'request') {
@@ -370,6 +442,10 @@ export function useGoogleAuth() {
     userEmail,
     isLoggedIn,
     isAuthorized,
+    canView,
+    canEdit,
+    roleStatus,
+    fetchRole,
     renderSignInButton,
     tryAutoLogin,
     refreshLogin,

@@ -16,7 +16,7 @@ export type AutoFillNowStatus = 'written' | 'unchanged';
 
 /**
  * 後端存的自動填入設定（模組層級快取，重開本日總結不用再讀一次），還沒讀過是 null。
- * 網址是別人的試算表，後端只在登入後用 doPost 回傳（不放進公開的 doGet），所以每個呼叫都要帶 idToken；
+ * 網址是別人的試算表，後端只回傳給擁有者（不放進讀取 action），所以每個呼叫都要帶 idToken；
  * 失敗丟帶 code 的 ApiError，呼叫端才分得出登入錯誤
  */
 const setting = ref<AutoFillSetting | null>(null);

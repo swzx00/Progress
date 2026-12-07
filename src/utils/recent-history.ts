@@ -5,7 +5,7 @@ import { extractTaskCode } from '@/utils/day-summary';
 
 /**
  * 近期紀錄（表單的推薦與預填用，使用者決定）：
- * - 來源：後端 doGet type=options 一起回傳的 recentItems（近 RECENT_DAYS 天、未刪除、排除請假的紀錄），
+ * - 來源：後端 getOptions 一起回傳的 recentItems（近 RECENT_DAYS 天、未刪除、排除請假的紀錄），
  *   存檔成功後前端再用 upsertRecentItems 補上剛存的紀錄，不用重新讀
  * - 「最近一筆」：工作日期新的優先，同一天項次大的優先；剛存檔、還沒有項次的視為當天最新
  * 後端 Code.gs 的 getRecentItems_ 只負責撈資料，篩選規則（天數、排除請假）要跟這裡一致

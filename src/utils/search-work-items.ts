@@ -3,7 +3,7 @@ import type { RecentItem, WorkItem, WorkItemOptions } from '@/types/work-item';
 /**
  * 搜尋欄（使用者決定）：打字時跳出「推薦選擇」，按 Enter／搜尋按鈕／點推薦才到後端查「搜尋結果」。
  * - 推薦：只用瀏覽器裡已經有的小資料（選項清單＋近期紀錄的工作目標），不打 API
- * - 搜尋：後端 doGet type=search 查全部資料，比對規則是這裡的 matchesSearch，
+ * - 搜尋：後端 search 查全部資料，比對規則是這裡的 matchesSearch，
  *   Code.gs 的 matchesSearch_ 手動同步（MSW 直接用這裡的），改一處要一起改
  */
 

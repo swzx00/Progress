@@ -4,15 +4,15 @@ import {
   ApiError,
   type DoPostResponse,
   fromApiDate,
-  getApi,
   postApi,
+  readApi,
 } from '@/composables/useWorkItems';
 import type { ThemeMode } from '@/composables/useTheme';
 import type { RecentItem, WorkItemOptions } from '@/types/work-item';
 import { upsertRecentItems } from '@/utils/recent-history';
 import type { WorkHoursSetting } from '@/utils/work-hours';
 
-interface DoGetOptionsResponse {
+interface ReadOptionsResponse extends DoPostResponse {
   options: WorkItemOptions;
   /** 近期紀錄（推薦與預填用）；舊版後端沒有這個欄位，沒有就當作沒有推薦、不預填 */
   recentItems?: RecentItem[];
@@ -20,7 +20,6 @@ interface DoGetOptionsResponse {
   workHours?: WorkHoursSetting | null;
   /** 擁有者的樣式設定（跨裝置同步），沒設定時是 null；舊版後端沒有這個欄位，當作沒設定 */
   themeMode?: ThemeMode | null;
-  error?: string;
 }
 
 interface DoPostOptionsResponse extends DoPostResponse {
@@ -45,6 +44,8 @@ const themeMode = ref<ThemeMode | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 let fetchPromise: Promise<void> | null = null;
+/** 換帳號時加一，讀到一半的選項清單就不採用 */
+let optionsGeneration = 0;
 
 // API 的日期是 YYYY/MM/DD，前端內部一律 YYYY-MM-DD（轉換用 useWorkItems.ts 的 fromApiDate）
 const toIsoRecentItems = (items: RecentItem[] | undefined): RecentItem[] =>
@@ -68,22 +69,29 @@ const fetchOptions = async (): Promise<void> => {
 
   loading.value = true;
   error.value = null;
-  fetchPromise = (async () => {
+  const generation = optionsGeneration;
+  const promise = (async () => {
     try {
-      const data = await getApi<DoGetOptionsResponse>({ type: 'options' });
+      const data = await readApi<ReadOptionsResponse>('getOptions');
+      // 讀到一半換了帳號（resetOptions）：不採用上一個帳號的結果
+      if (generation !== optionsGeneration) return;
       options.value = data.options;
       recentItems.value = toIsoRecentItems(data.recentItems);
       workHours.value = data.workHours ?? null;
       themeMode.value = data.themeMode ?? null;
     } catch (e) {
+      if (generation !== optionsGeneration) return;
       error.value = e instanceof Error ? e.message : '讀取選項清單時發生未知錯誤';
     } finally {
-      loading.value = false;
-      fetchPromise = null;
+      if (generation === optionsGeneration) {
+        loading.value = false;
+        fetchPromise = null;
+      }
     }
   })();
+  fetchPromise = promise;
 
-  return fetchPromise;
+  return promise;
 };
 
 /**
@@ -150,6 +158,18 @@ const saveThemeMode = async (idToken: string, mode: ThemeMode): Promise<void> =>
   themeMode.value = data.themeMode ?? null;
 };
 
+/** 換帳號、登出時清掉讀過的選項清單（下一個人重新讀，不沿用上一個人的資料） */
+const resetOptions = (): void => {
+  optionsGeneration += 1;
+  fetchPromise = null;
+  loading.value = false;
+  options.value = null;
+  recentItems.value = [];
+  workHours.value = null;
+  themeMode.value = null;
+  error.value = null;
+};
+
 export function useOptions() {
   return {
     options,
@@ -159,6 +179,7 @@ export function useOptions() {
     loading,
     error,
     fetchOptions,
+    resetOptions,
     rememberItems,
     addOption,
     renameOption,

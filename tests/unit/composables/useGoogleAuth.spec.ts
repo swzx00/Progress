@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Google 登入：ID Token 解析出 email、允許清單決定要不要顯示管理功能、token 只放記憶體（不存 storage）、
+ * Google 登入：ID Token 解析出 email、登入後問後端權限（whoami：canView／canEdit）、token 只放記憶體（不存 storage）、
  * 重新整理時自動登入、需要時才續期（不在背景續期）、續期失敗的處理、寫入被退回時續期重送、
  * 分頁之間共用 token、登入按鈕、兩種登出。
  * 登入狀態是模組層級的，每個案例 resetModules 後重新 import；再 load() 一次就是另開一個分頁。
@@ -27,7 +27,7 @@ const nowSec = (): number => Math.floor(Date.now() / 1000);
 /** 擁有者的 token，exp 是現在起算幾秒後到期 */
 const ownerToken = (expiresIn = 3600, extra: Record<string, unknown> = {}): string =>
   makeToken({
-    email: 'swzx00@gmail.com',
+    email: 'owner@example.com',
     name: '程',
     iat: nowSec(),
     exp: nowSec() + expiresIn,
@@ -67,6 +67,37 @@ class FakeChannel {
 /** 等分頁之間的訊息送達、處理完 */
 const flushMessages = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/**
+ * 假的 Apps Script：whoami 依 token 裡的 email 回權限（擁有者可以管理、viewer 只能檢視、其他人都不行），
+ * 跟 Code.gs 的 getRole_ 同規則。whoamiResponse 可以換掉，模擬後端錯誤
+ */
+const API_URL = 'https://script.example.test/exec';
+const ROLES: Record<string, { canView: boolean; canEdit: boolean }> = {
+  'owner@example.com': { canView: true, canEdit: true },
+  'viewer@example.com': { canView: true, canEdit: false },
+};
+const emailOf = (token: string): string | undefined => {
+  try {
+    const payload = token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+    return (JSON.parse(new TextDecoder().decode(bytes)) as { email?: string }).email;
+  } catch {
+    return undefined;
+  }
+};
+let whoamiResponse: ((email: string | undefined) => unknown) | null = null;
+const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+  const body = JSON.parse(init.body as string) as { idToken: string; action: string };
+  const email = emailOf(body.idToken);
+  const data = whoamiResponse
+    ? whoamiResponse(email)
+    : { email, ...(ROLES[email ?? ''] ?? { canView: false, canEdit: false }) };
+  return { ok: true, status: 200, json: async () => data };
+});
+const whoamiCalls = (): number =>
+  fetchMock.mock.calls.filter(([, init]) => JSON.parse(init.body as string).action === 'whoami')
+    .length;
+
 let auth: GoogleAuth;
 let apiError: (typeof import('@/composables/useWorkItems'))['ApiError'];
 
@@ -103,6 +134,11 @@ beforeEach(async () => {
   sessionStorage.clear();
   localStorage.clear();
   vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'client-id');
+  vi.stubEnv('VITE_APPS_SCRIPT_URL', API_URL);
+  vi.stubEnv('VITE_ENABLE_MSW', '');
+  whoamiResponse = null;
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
   window.google = { accounts: { id: gis } };
   bus = new Set();
   vi.stubGlobal('BroadcastChannel', FakeChannel);
@@ -127,14 +163,16 @@ describe('登入狀態', () => {
   it('Google 給了擁有者的 token：可以管理（payload 含中文也解得開）', async () => {
     const token = ownerToken();
     await giveCredential(token);
-    expect(auth.userEmail.value).toBe('swzx00@gmail.com');
-    expect(auth.isAuthorized.value).toBe(true);
+    expect(auth.userEmail.value).toBe('owner@example.com');
+    await vi.waitFor(() => expect(auth.isAuthorized.value).toBe(true));
     expect(auth.idToken.value).toBe(token);
   });
 
-  it('別人的帳號：已登入但不能管理', async () => {
-    await giveCredential(makeToken({ email: 'someone@gmail.com' }));
+  it('不在白名單的帳號：已登入，但不能檢視也不能管理', async () => {
+    await giveCredential(makeToken({ email: 'stranger@example.com' }));
     expect(auth.isLoggedIn.value).toBe(true);
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+    expect(auth.canView.value).toBe(false);
     expect(auth.isAuthorized.value).toBe(false);
   });
 
@@ -146,6 +184,82 @@ describe('登入狀態', () => {
     await giveCredential(token);
     expect(auth.userEmail.value).toBeNull();
     expect(auth.isAuthorized.value).toBe(false);
+  });
+});
+
+describe('權限（whoami）', () => {
+  it('還沒問到權限前：狀態是 loading，不能檢視也不能管理', async () => {
+    await giveCredential(ownerToken());
+    expect(auth.roleStatus.value).toBe('loading');
+    expect(auth.canView.value).toBe(false);
+    expect(auth.canEdit.value).toBe(false);
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+  });
+
+  it('擁有者：可以檢視、可以管理', async () => {
+    await giveCredential(ownerToken());
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+    expect(auth.canView.value).toBe(true);
+    expect(auth.canEdit.value).toBe(true);
+    expect(auth.isAuthorized.value).toBe(true);
+  });
+
+  it('白名單的人：可以檢視，不能管理', async () => {
+    await giveCredential(makeToken({ email: 'viewer@example.com', exp: nowSec() + 3600 }));
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+    expect(auth.canView.value).toBe(true);
+    expect(auth.canEdit.value).toBe(false);
+  });
+
+  it('whoami 帶 token 打 doPost', async () => {
+    const token = ownerToken();
+    await giveCredential(token);
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(API_URL);
+    expect(JSON.parse(init.body as string)).toEqual({ idToken: token, action: 'whoami' });
+  });
+
+  it('同一個人續期拿到新 token：不再問權限', async () => {
+    await giveCredential(ownerToken(1800));
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('ready'));
+    const config = gis.initialize.mock.calls[0]![0] as {
+      callback: (r: { credential: string }) => void;
+    };
+    config.callback({ credential: ownerToken(3600) });
+    await flushMessages();
+    expect(whoamiCalls()).toBe(1);
+    expect(auth.canEdit.value).toBe(true);
+  });
+
+  it('後端錯誤：狀態是 error，fetchRole 可以重試', async () => {
+    whoamiResponse = () => ({ error: '暫時無法使用' });
+    await giveCredential(ownerToken());
+    await vi.waitFor(() => expect(auth.roleStatus.value).toBe('error'));
+    expect(auth.canView.value).toBe(false);
+
+    whoamiResponse = null;
+    await auth.fetchRole();
+    expect(auth.roleStatus.value).toBe('ready');
+    expect(auth.canEdit.value).toBe(true);
+  });
+
+  it('後端回 UNAUTHORIZED 且續期失敗：清掉登入', async () => {
+    whoamiResponse = () => ({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
+    await giveCredential(ownerToken());
+    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
+    lastPromptListener()({ isSkippedMoment: () => true });
+    await vi.waitFor(() => expect(auth.isLoggedIn.value).toBe(false));
+    expect(auth.roleStatus.value).toBe('idle');
+  });
+
+  it('登出：權限清掉', async () => {
+    await giveCredential(ownerToken());
+    await vi.waitFor(() => expect(auth.canEdit.value).toBe(true));
+    auth.signOut();
+    await flushMessages();
+    expect(auth.canView.value).toBe(false);
+    expect(auth.roleStatus.value).toBe('idle');
   });
 });
 
@@ -197,7 +311,7 @@ describe('重新整理時自動登入（tryAutoLogin）', () => {
 
     config.callback({ credential: ownerToken() });
     expect(await pending).toBe(true);
-    expect(auth.isAuthorized.value).toBe(true);
+    await vi.waitFor(() => expect(auth.isAuthorized.value).toBe(true));
   });
 
   it.each(['isNotDisplayed', 'isSkippedMoment', 'isDismissedMoment'])(
@@ -261,7 +375,7 @@ describe('分頁之間共用 token', () => {
     const tab = await load();
     expect(await tab.tryAutoLogin()).toBe(true);
     expect(tab.idToken.value).toBe(token);
-    expect(tab.isAuthorized.value).toBe(true);
+    await vi.waitFor(() => expect(tab.isAuthorized.value).toBe(true));
     expect(gis.prompt).not.toHaveBeenCalled();
   });
 
@@ -352,7 +466,7 @@ describe('ensureFreshLogin', () => {
     vi.spyOn(Date, 'now').mockReturnValue((nowSec() + 3600) * 1000);
     const pending = auth.ensureFreshLogin();
     await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
-    const next = makeToken({ email: 'swzx00@gmail.com', exp: nowSec() + 3600 });
+    const next = makeToken({ email: 'owner@example.com', exp: nowSec() + 3600 });
     (
       gis.initialize.mock.calls[0]![0] as { callback: (r: { credential: string }) => void }
     ).callback({ credential: next });
@@ -375,7 +489,7 @@ describe('ensureFreshLogin', () => {
   it('本機時鐘快了兩小時：用 iat 校正，剛拿到的 token 不會被當成過期', async () => {
     const realNow = Date.now();
     const token = makeToken({
-      email: 'swzx00@gmail.com',
+      email: 'owner@example.com',
       iat: Math.floor(realNow / 1000),
       exp: Math.floor(realNow / 1000) + 3600,
     });
@@ -385,7 +499,7 @@ describe('ensureFreshLogin', () => {
   });
 
   it('沒有 exp：交給後端判斷，不當作過期', async () => {
-    await giveCredential(makeToken({ email: 'swzx00@gmail.com' }));
+    await giveCredential(makeToken({ email: 'owner@example.com' }));
     expect(await auth.ensureFreshLogin()).toBe(true);
   });
 
@@ -461,7 +575,7 @@ describe('瀏覽器封鎖網站資料', () => {
     auth = await load();
     expect(auth.isLoggedIn.value).toBe(false);
     await giveCredential(ownerToken());
-    expect(auth.isAuthorized.value).toBe(true);
+    await vi.waitFor(() => expect(auth.isAuthorized.value).toBe(true));
     expect(await auth.tryAutoLogin()).toBe(false);
     expect(() => auth.signOut()).not.toThrow();
   });
