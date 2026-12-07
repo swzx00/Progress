@@ -8,7 +8,7 @@
 
 ## 開始開發
 
-需要 Node `>=24.1.0`（見 `.nvmrc`），只用 npm。
+需要 Node `>=24.15.0`（見 `.nvmrc`），只用 npm。
 
 ```bash
 npm install

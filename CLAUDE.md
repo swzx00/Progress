@@ -179,7 +179,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 - ESLint（flat config）＋ Prettier（有分號、單引號、printWidth 100、`endOfLine: auto`）＋ Stylelint（BEM class 命名、屬性排序、`@media (min-width: …)` 寫法）；VS Code 存檔時自動修正
 - 樣式一律 SCSS（`<style scoped lang="scss">`）
 - 路徑別名 `@/` → `src/`（`vite.config.ts` 與 `tsconfig.app.json` 都要設）
-- Node `>=24.1.0`（`engine-strict`），只用 npm，不混用 yarn／pnpm
+- Node `>=24.15.0`（`engine-strict`），只用 npm，不混用 yarn／pnpm
 - 拖曳排序用 `vue-draggable-plus`；匯出 Excel 用 ExcelJS（動態載入）
 - 新增大型套件時看 build 輸出大小，必要時加進 `vite.config.ts` 的 `codeSplitting.groups`
 - CI 跑 `npm audit --omit=dev --audit-level=high`，正式站會用到的套件有 high 以上的漏洞時 CI 失敗、也不會部署；**不要跑 `npm audit fix --force`**（會把 exceljs 等套件降版）
