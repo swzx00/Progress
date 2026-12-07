@@ -1,0 +1,67 @@
+# OWASP ZAP Automation Framework 設定（.github/workflows/zap-scan.yml 使用）。
+# 只送下面 requestor 列出的唯讀請求（不帶登入），再由被動掃描分析回應（安全標頭、CORS、錯誤訊息洩漏等）；
+# 不爬網站、不做主動掃描、不送攻擊流量。__TARGET_URL__ 由 workflow 以 vars.VITE_APPS_SCRIPT_URL 替換（網址不寫進 repo）。
+env:
+  contexts:
+    - name: progress-apps-script
+      urls:
+        - __TARGET_URL__
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+      # Apps Script 會 302 轉址到 googleusercontent，實際回應在轉址後，所以不限定只掃 scope 內
+      scanOnlyInScope: false
+
+  - type: requestor
+    requests:
+      # doGet 已停用 → UNAUTHORIZED
+      - url: __TARGET_URL__
+        method: GET
+      - url: __TARGET_URL__?action=whoami
+        method: GET
+      # CORS：允許與不允許的來源
+      - url: __TARGET_URL__
+        method: GET
+        headers:
+          - 'Origin: https://swzx00.github.io'
+      - url: __TARGET_URL__
+        method: GET
+        headers:
+          - 'Origin: https://not-allowed.example'
+      - url: __TARGET_URL__
+        method: OPTIONS
+        headers:
+          - 'Origin: https://not-allowed.example'
+          - 'Access-Control-Request-Method: POST'
+      # 不帶 token 的 POST → UNAUTHORIZED（不會寫入）
+      - url: __TARGET_URL__
+        method: POST
+        data: '{"action":"whoami"}'
+        headers:
+          - 'Content-Type: text/plain;charset=utf-8'
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/report
+      reportFile: zap-report.json
+    risks: [info, low, medium, high]
+    confidences: [low, medium, high, confirmed]
+
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/report
+      reportFile: zap-report.html
+    risks: [info, low, medium, high]
+    confidences: [low, medium, high, confirmed]
