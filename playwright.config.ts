@@ -16,7 +16,8 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/*.e2e.ts',
+  // smoke.e2e.ts 打正式站，另外用 playwright.smoke.config.ts（npm run test:smoke）
+  testMatch: /(?<!smoke)\.e2e\.ts$/,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

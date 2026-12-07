@@ -32,6 +32,6 @@
   - `secrets` job：gitleaks 掃描程式碼與完整 git 歷史（`fetch-depth: 0`、`--redact`）。誤判時把 log 中的 Fingerprint 加進 `.gitleaksignore`，不要關掉整條規則
   - actionlint、gitleaks 從官方 release 下載固定版本，並用 release 的 checksums 驗證 sha256；升級版本時兩個值一起改
   - Prettier 檢查尚未加入（`src/pages/HomeView.vue` 目前沒通過 `prettier --check`）
-- **`.github/workflows/deploy.yml`**：push `main` 或手動執行。`build` job 做跟 CI 相同的檢查（含 `npm audit`），用正式的 `VITE_*`（Actions Variables）建置後上傳 Pages artifact；`deploy` job 用 `actions/deploy-pages` 部署（只有這個 job 有 `pages: write`、`id-token: write`）。Settings → Pages → Source 要設成「GitHub Actions」
+- **`.github/workflows/deploy.yml`**：push `main` 或手動執行。`build` job 做跟 CI 相同的檢查（含 `npm audit`），用正式的 `VITE_*`（Actions Variables）建置後上傳 Pages artifact；`deploy` job 用 `actions/deploy-pages` 部署（只有這個 job 有 `pages: write`、`id-token: write`）。`smoke` job 在部署後跑冒煙測試（`npm run test:smoke`，見 [testing.md](testing.md)），失敗時 workflow 變紅，但新版已經上線，要人工判斷是否回滾。Settings → Pages → Source 要設成「GitHub Actions」
 - **`.github/dependabot.yml`**：npm 與 GitHub Actions 每週五 01:00（Asia/Taipei）檢查，PR 開到 `dev`。npm 的 minor／patch 合併成一個 PR（最多同時 5 個 PR），Actions 全部合併成一個 PR。`typescript`（跟著 vue-tsc 支援的範圍）、`@types/node`（跟著 Node 24）的主版本不自動升級
 - **Actions 版本**：`actions/*` 用主版號標籤（例如 `actions/checkout@v7`），第三方 Actions 一律固定完整 commit SHA 並註解版本號

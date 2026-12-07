@@ -162,7 +162,7 @@ src/
 tests/                     # 所有 Vitest 測試（不放在 src/ 裡），細節見 docs/testing.md
   unit/                    # 單元、元件測試，資料夾結構照 src/（例如 tests/unit/components/DateNav.spec.ts）
   apps-script/、backend/、msw/、property/、export/  # 前後端一致性、後端共同規格、隨機輸入、匯出檔案內容
-e2e/                       # Playwright 瀏覽器測試
+e2e/                       # Playwright 瀏覽器測試（smoke.e2e.ts 是部署後對正式站的冒煙測試）
 vite-plugins/
   production-html.ts       # 正式建置時在 index.html 加上 CSP 與 commit（app-commit）
 shared/
@@ -328,6 +328,7 @@ npm run test       # Vitest（watch 模式）
 npm run test:run   # Vitest 跑一次全部
 npm run test:coverage # Vitest 覆蓋率報告（coverage/index.html）
 npm run test:e2e   # Playwright 瀏覽器測試（RWD、深色模式、截斷、操作流程、無障礙），第一次要先 npx playwright install chromium
+npm run test:smoke # 冒煙測試：對正式站確認打得開、沒登入讀不到資料（只讀，部署後 CI 自動跑）
 npm run test:e2e:safari # 同一套用 WebKit（Safari）跑，第一次要先 npx playwright install webkit
 ```
 

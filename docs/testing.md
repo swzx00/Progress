@@ -7,6 +7,7 @@
 - `npm run test:run`：跑一次全部（CI、commit 前用）
 - `npm run test:coverage`：跑一次全部並產生覆蓋率報告（終端機摘要＋`coverage/index.html`），不設門檻，用來找沒測到的地方
 - `npm run test:e2e`：Playwright 瀏覽器測試（見下方「瀏覽器測試」），第一次在本機跑要先 `npx playwright install chromium`
+- `npm run test:smoke`：部署後的冒煙測試，打真的正式站（見下方「冒煙測試」）
 - `npm run test:e2e:safari`：同一套瀏覽器測試改用 WebKit（Safari 的核心）跑，第一次要先 `npx playwright install webkit`
 
 ## 測試放哪裡、測什麼
@@ -23,6 +24,8 @@
 | `tests/msw/*.spec.ts` | MSW 假後端跑後端共同規格 |
 | `tests/property/*.spec.ts` | 隨機輸入測試（fast-check）：日期字串、工時換算在任意輸入下都要成立的性質，以及前後端手動同步的規則（欄位驗證、請假驗證、工時設定驗證、工時合計訊息、搜尋比對）用隨機輸入比對前端與 `Code.gs`（見下方） |
 | `tests/export/*.spec.ts` | 匯出 Excel 的檔案內容：真的產生 .xlsx 再用 ExcelJS 讀回來，檢查分頁、欄位、日期儲存格、樣式，顏色跟 `tokens.scss` 淺色模式比對 |
+| `tests/unit/vite-plugins/production-html.spec.ts` | 正式站 `index.html` 的 CSP 與 app-commit |
+| `e2e/smoke.e2e.ts` | 部署後對正式站的冒煙測試（見下方） |
 | `e2e/*.e2e.ts` | Playwright 瀏覽器測試：RWD、深色模式、文字截斷、完整操作流程、無障礙（見下方） |
 | `src/testing/` | 測試用的假資料：`fixtures.ts`（`makeItem`／`makeRecent`，只覆寫測試在意的欄位）、`taiwan-calendar.ts`（產生一整年的假行事曆，可指定國定假日與補班日） |
 
@@ -100,9 +103,24 @@ happy-dom 沒有真的排版，量不到高度與寬度，所以版面相關的�
 
 WebKit 的限制：Playwright 只有 Chromium 攔得到 Service Worker 發出的請求。MSW 的 Service Worker 會轉發 Google 登入腳本、台灣行事曆的請求，所以 `fixtures.ts` 的假資源在 WebKit 不會生效，會連到真的服務。依賴假資料的檢查（國定假日的名稱、假的登入按鈕）在 WebKit 跳過並註明原因，Chromium 照樣完整驗證。手機判斷一律用 `testInfo.project.use.isMobile`／`hasTouch`，不比對專案名稱。
 
-已經有 Chromium、不想下載的環境（例如雲端容器）可以設 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定執行檔。部署（第 5 階段）時再加：GitHub Pages 的 base path、重新整理不會 404、真的 Google 登入。
+已經有 Chromium、不想下載的環境（例如雲端容器）可以設 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定執行檔。
+
+## 冒煙測試（正式站）
+
+`npm run test:smoke`（`e2e/smoke.e2e.ts`，設定在 `playwright.smoke.config.ts`）打真的正式站與 Apps Script，**只讀、不登入、不寫資料**，不會跟著 `npm run test:e2e` 跑。`deploy.yml` 部署完自動執行，本機也能隨時跑。
+
+檢查：
+- 首頁 200、標題「工作進度」、Google 登入按鈕畫得出來
+- 沒有 console 錯誤、沒有資源被 CSP 擋下
+- 沒登入時不打 Apps Script
+- 沒有登入憑證時 Apps Script 的 POST（從正式站頁面送，連 CORS、CSP 一起測）與 GET 都回 `UNAUTHORIZED`
+
+環境變數（都可以不設）：
+- `SMOKE_COMMIT`：等正式站的 `<meta name="app-commit">` 變成這個 commit 才開始測（最多 5 分鐘），CI 用 `github.sha`；沒設就直接測目前線上的版本
+- `SMOKE_BASE_URL`：要測的網站，預設正式站，結尾要有 `/`
+- `VITE_APPS_SCRIPT_URL`：沒設就用本機 `.env` 的
 
 ## 沒有自動測試的部分
 
 - 真的 Apps Script 後端接真的 Sheet、Google 登入：部署後手動驗證
-- 部署後才有的行為（GitHub Pages 的 base path、重新整理路由、HTTPS 下的 Google 登入）：做部署時再加進 Playwright
+- 部署後才有的行為：GitHub Pages 的 base path、登入按鈕、後端拒絕沒登入的請求由冒煙測試檢查；真的登入後的操作要手動驗證
