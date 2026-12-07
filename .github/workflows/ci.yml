@@ -2,6 +2,7 @@ name: CI
 
 # push 任何分支、對 dev／main 開 PR 時自動檢查：ESLint、Stylelint、單元測試、型別檢查與建置、
 # 套件漏洞（npm audit）、workflow 語法（actionlint），以及程式碼與 git 歷史中的密鑰（gitleaks）。
+# 另有獨立的 e2e job（Playwright，Chromium，MSW 假後端），以及 PR 時的相依套件授權／漏洞審查（dependency-review）；CodeQL 程式碼掃描在 codeql.yml。
 # 本 repo 是公開的：不使用任何 secret，也不使用 pull_request_target。
 
 on:
@@ -162,3 +163,72 @@ jobs:
             echo
             echo "結果：${RESULT}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # E2E（Playwright）：用假值建置、MSW 假後端，Chromium 跑 mobile／tablet／desktop（同本機 npm run test:e2e）。
+  # 不連外、不使用 secret；Safari（WebKit）那套（npm run test:e2e:safari）不在 CI 跑
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E
+        id: e2e
+        run: npm run test:e2e
+
+      - name: Summary
+        if: always()
+        env:
+          E2E: ${{ steps.e2e.outcome }}
+        run: |
+          case "$E2E" in
+            success) RESULT='✅ 通過' ;;
+            failure) RESULT='❌ 失敗（報告與 trace 已上傳為 artifact）' ;;
+            *) RESULT='⏭️ 略過' ;;
+          esac
+          {
+            echo '## E2E（Playwright）'
+            echo
+            echo "結果：${RESULT}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 失敗診斷：保留 HTML 報告與 trace（成功時不上傳）
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 相依套件審查：只在 PR 跑，比對這次 PR 新增／變更的相依套件，有 high 以上的已知漏洞就擋下
+  # （GitHub 官方 Action，公開 repo 免費，不需 secret）。push 事件沒有 base／head 可比，故跳過
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # 讓 dependency-review 在 PR 失敗時留言摘要
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure

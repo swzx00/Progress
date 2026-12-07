@@ -252,8 +252,10 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 單人開發，用 `release` 分支定版（使用者決定，2026-10-10）：日常開發在 `dev`，要上線時從 `dev` 開 `release/x.y.z` 定版、測試，完成後合併進 `main` 自動部署。release 分支讓「準備上線」跟「繼續開發」分開：開出來之後 `dev` 可以繼續合併新功能，不會跟著這次上線。
 
 > **CI 與部署**（細節見 [docs/dev-tooling.md](docs/dev-tooling.md)「CI 與 Dependabot」）：
-> - `.github/workflows/ci.yml`：push 任何分支（`dependabot/**` 除外，改由 PR 觸發）、對 `dev`／`main` 開 PR 時執行 ESLint、Stylelint、Vitest、型別檢查與建置、`npm audit`（high 以上會擋）、actionlint，另有 gitleaks 掃描完整 git 歷史的密鑰。repo 是公開的：`ci.yml` 不可使用 secret，也不要用 `pull_request_target`
-> - `.github/workflows/deploy.yml`：push `main` 時同樣檢查（含 `npm audit`），再用 GitHub 官方的 Pages action（`configure-pages`／`upload-pages-artifact`／`deploy-pages`）部署，不再使用 `gh-pages` 分支。repo 的 **Settings → Pages → Source 必須設成「GitHub Actions」**，否則部署會失敗；另外要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`
+> - `.github/workflows/ci.yml`：push 任何分支（`dependabot/**` 除外，改由 PR 觸發）、對 `dev`／`main` 開 PR 時執行 ESLint、Stylelint、Vitest、型別檢查與建置、`npm audit`（high 以上會擋）、actionlint，另有 gitleaks 掃描完整 git 歷史的密鑰、獨立的 e2e job（Playwright／Chromium，MSW 假後端），以及只在 PR 觸發的 `dependency-review`（相依套件有 high 以上已知漏洞就擋）。repo 是公開的：`ci.yml` 不可使用 secret，也不要用 `pull_request_target`
+> - `.github/workflows/codeql.yml`：CodeQL 程式碼掃描（JS／TS），push／PR 到 `dev`／`main` ＋每週五 01:00（台灣）排程，結果在 GitHub Security 頁籤。公開 repo 免費、不用 secret
+> - `.github/workflows/deploy.yml`：push `main` 時同樣檢查（含 `npm audit`），再用 GitHub 官方的 Pages action（`configure-pages`／`upload-pages-artifact`／`deploy-pages`）部署，不再使用 `gh-pages` 分支。repo 的 **Settings → Pages → Source 必須設成「GitHub Actions」**，否則部署會失敗；另外要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`。`smoke` job 失敗時會推 LINE（重用後端那組 token，需在 Actions **Secrets** 設 `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`，沒設就只靠 GitHub 失敗信）；secret 只放在 `deploy.yml`（只在 push `main`／手動觸發、不吃 fork PR），不違反 `ci.yml` 不使用 secret 的規則
+> - `.github/workflows/zap-scan.yml`：每月對**正式站**的 Apps Script 做 OWASP ZAP **被動**掃描（只送固定唯讀請求、不帶登入、不寫入、不爬網站、不主動攻擊），掃描對象是 `vars.VITE_APPS_SCRIPT_URL`（執行時替換 `.github/zap/plan.yaml` 的 `__TARGET_URL__`，不寫進 repo）。第一次手動（`workflow_dispatch`）、之後每月排程；報告上傳 artifact，有新的中／高風險（不在 `.github/zap/accepted-alerts.json`）才讓 job 變紅並推 LINE（重用 `deploy.yml` 那組 secret，不吃 fork PR）
 > - `.github/dependabot.yml`：每週五 01:00（台灣時間）開 npm 與 GitHub Actions 的更新 PR 到 `dev`，CI 通過後由人工決定是否合併
 > - 第三方 Actions（`actions/*` 以外）一律固定完整 commit SHA 並註解版本號；workflow 裡下載的工具（actionlint、gitleaks）固定版本並驗證 sha256
 
