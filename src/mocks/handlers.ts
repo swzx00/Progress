@@ -26,6 +26,9 @@ import { dailyHoursMessage, validateOptionValue } from '@/validation/work-item';
 // 用本地時間的年月日（toISOString 會換成 UTC，台灣凌晨會差一天）
 const toDateString = (d: Date): string => toLocalDateString(d).replaceAll('-', '/');
 
+/** 一次新增的筆數上限，同 Code.gs 的 BATCH_MAX_ITEMS */
+const BATCH_MAX_ITEMS = 100;
+
 const addDays = (base: Date, days: number): Date => {
   const d = new Date(base);
   d.setDate(d.getDate() + days);
@@ -433,6 +436,9 @@ export const handlers = [
     // 合計超過上限就整批退回、不寫入任何一筆
     if (body.action === 'batchCreate') {
       if (body.items.length === 0) return HttpResponse.json({ error: '沒有要新增的紀錄' });
+      if (body.items.length > BATCH_MAX_ITEMS) {
+        return HttpResponse.json({ error: `一次最多新增 ${BATCH_MAX_ITEMS} 筆` });
+      }
       // 錯誤訊息格式同 Code.gs：「第 N 筆：訊息」，多筆用「；」串起來
       const itemErrors = body.items.flatMap((item, i) => {
         const leaveError = leaveHoursError(item);

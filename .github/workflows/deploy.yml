@@ -73,3 +73,29 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # 部署後對正式站做冒煙測試（e2e/smoke.e2e.ts）：只讀、不登入。失敗代表線上有問題，要人工看是否回滾
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps --only-shell chromium
+
+      - name: 冒煙測試
+        env:
+          VITE_APPS_SCRIPT_URL: ${{ vars.VITE_APPS_SCRIPT_URL }}
+          # 等正式站換成這一版才開始測
+          SMOKE_COMMIT: ${{ github.sha }}
+        run: npm run test:smoke

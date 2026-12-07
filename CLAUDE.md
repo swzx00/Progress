@@ -98,6 +98,7 @@
   | 搜尋欄寬度 | `DateNav` 的 `--switcher-width` ↔ 日期切換按鈕與日期選擇器寬度 |
 
   `npm run build:gs`（把 JSON 轉成 `schema.gs`）與 clasp 都還沒做，`Code.gs` 目前手動貼到 Apps Script 編輯器部署
+- **新增外部資源（script、字型、圖片、API 網域）要同步改 CSP**：`vite-plugins/production-html.ts` 的 `CSP_DIRECTIVES`。CSP 只在正式建置加上，本機 `npm run dev` 測不出來，漏改正式站會被瀏覽器擋下，細節見 [docs/dev-tooling.md](docs/dev-tooling.md)
 - **不要用 `v-html`** 顯示使用者輸入的內容
 
 
@@ -152,6 +153,7 @@ src/
     search-work-items.ts   # 搜尋欄：比對規則（matchesSearch，Code.gs 手動同步）、推薦選擇（buildSuggestions）
     month-view.ts          # 月份檢視：monthRange／shiftMonth／isSameMonth／formatMonthDayLabel／sortByDateAndIndex
     date.ts                # 本地時間的 YYYY-MM-DD 日期字串（toLocalDateString／todayString／parseLocalDate／addDays），前端產生日期字串一律用這裡，不要用 toISOString
+    embed-guard.ts         # 防嵌入：正式版被別的網頁用 iframe 嵌入時不掛載畫面（main.ts 呼叫）
     sun-times.ts           # 日出日落時間（台北，天文公式計算），深色模式「自動」用
     recent-history.ts      # 近期紀錄：下拉推薦（recentUnit／recentAssignee／recentProject／recentRepos／withRecentFirst）、工作目標預填（targetKey／recentByTarget）、存檔後更新（upsertRecentItems）
   validation/
@@ -161,7 +163,9 @@ src/
 tests/                     # 所有 Vitest 測試（不放在 src/ 裡），細節見 docs/testing.md
   unit/                    # 單元、元件測試，資料夾結構照 src/（例如 tests/unit/components/DateNav.spec.ts）
   apps-script/、backend/、msw/、property/、export/  # 前後端一致性、後端共同規格、隨機輸入、匯出檔案內容
-e2e/                       # Playwright 瀏覽器測試
+e2e/                       # Playwright 瀏覽器測試（smoke.e2e.ts 是部署後對正式站的冒煙測試）
+vite-plugins/
+  production-html.ts       # 正式建置時在 index.html 加上 CSP 與 commit（app-commit）
 shared/
   validation-schema.json   # 前後端共用的驗證規則來源（唯一事實來源）
 apps-script/                # Apps Script 原始碼版控（clasp 尚未設定，目前手動貼到編輯器）
@@ -325,6 +329,7 @@ npm run test       # Vitest（watch 模式）
 npm run test:run   # Vitest 跑一次全部
 npm run test:coverage # Vitest 覆蓋率報告（coverage/index.html）
 npm run test:e2e   # Playwright 瀏覽器測試（RWD、深色模式、截斷、操作流程、無障礙），第一次要先 npx playwright install chromium
+npm run test:smoke # 冒煙測試：對正式站確認打得開、沒登入讀不到資料（只讀，部署後 CI 自動跑）
 npm run test:e2e:safari # 同一套用 WebKit（Safari）跑，第一次要先 npx playwright install webkit
 ```
 

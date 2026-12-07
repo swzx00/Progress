@@ -11,12 +11,13 @@ import { defineConfig, devices } from '@playwright/test';
  */
 // 跟開發用的 5310 分開（使用者決定），開著 npm run dev 也能跑；用假的登入，不需要在 Google Cloud 登記
 const PORT = 5320;
-const DESKTOP_ONLY = ['**/flows.e2e.ts', '**/a11y.e2e.ts'];
+const DESKTOP_ONLY = ['**/flows.e2e.ts', '**/a11y.e2e.ts', '**/security.e2e.ts'];
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/*.e2e.ts',
+  // smoke.e2e.ts 打正式站，另外用 playwright.smoke.config.ts（npm run test:smoke）
+  testMatch: /(?<!smoke)\.e2e\.ts$/,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

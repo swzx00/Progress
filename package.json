@@ -1,7 +1,7 @@
 {
   "name": "progress",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "engines": {
     "node": ">=24.15.0"
@@ -18,6 +18,7 @@
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test --project=mobile --project=tablet --project=desktop",
+    "test:smoke": "playwright test --config playwright.smoke.config.ts",
     "test:e2e:safari": "playwright test --project=iphone --project=desktop-safari"
   },
   "dependencies": {
@@ -53,6 +54,15 @@
     "vite": "^8.4.1",
     "vitest": "^5.0.3",
     "vue-tsc": "^3.3.14"
+  },
+  "overrides": {
+    "glob": "^15.0.2",
+    "editorconfig": {
+      "minimatch": "^11.0.10"
+    },
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
   },
   "msw": {
     "workerDirectory": [

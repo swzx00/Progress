@@ -27,12 +27,36 @@ const TOKEN_EMAILS: Record<string, string> = {
   [STRANGER_TOKEN]: STRANGER_EMAIL,
 };
 
-/** tokeninfo 的假回應：上面三個假 token 對應各自的帳號，idToken 是 JSON 字串時直接當成 payload */
+const encodePart = (value: unknown): string =>
+  Buffer.from(JSON.stringify(value)).toString('base64url');
+
+/**
+ * 假的 Google ID Token（JWT 格式）：claims 是 token 自己寫的內容（Code.gs 打 tokeninfo 前先看），
+ * info 是 tokeninfo 驗證後回的內容（放在簽章那一段，假的 tokeninfo 從那裡拿）
+ */
+export const fakeJwt = (claims: Record<string, unknown> = {}, info: unknown = null): string =>
+  [
+    { alg: 'RS256' },
+    { iss: 'https://accounts.google.com', aud: CLIENT_ID, exp: 4102444800, ...claims },
+    info,
+  ]
+    .map(encodePart)
+    .join('.');
+
+/** 測試裡的簡寫（上面三個假 token、JSON 字串）換成 JWT，其他的照原樣送 */
+const toJwt = (idToken: unknown): unknown => {
+  if (typeof idToken !== 'string') return idToken;
+  const info = tokenPayload(idToken);
+  return info ? fakeJwt({}, info) : idToken;
+};
+
+/** 簡寫代表的 tokeninfo 回應：三個假 token 對應各自的帳號，idToken 是 JSON 字串時直接當成 payload */
 const tokenPayload = (idToken: string): Record<string, unknown> | null => {
   const email = TOKEN_EMAILS[idToken];
   if (email) return { email, email_verified: 'true', aud: CLIENT_ID };
   try {
-    return JSON.parse(idToken) as Record<string, unknown>;
+    const value: unknown = JSON.parse(idToken);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
   }
@@ -165,6 +189,16 @@ export const loadCodeGsBackend = (
         [...createHash('sha256').update(value, 'utf8').digest()].map((b) =>
           b > 127 ? b - 256 : b,
         ),
+      // 跟 Apps Script 一樣嚴格：沒補 = 到 4 的倍數、有其他字元就丟錯
+      base64DecodeWebSafe: (text: string) => {
+        if (text.length % 4 !== 0 || !/^[\w-]*={0,2}$/.test(text)) {
+          throw new Error('Could not decode string.');
+        }
+        return [...Buffer.from(text, 'base64url')].map((b) => (b > 127 ? b - 256 : b));
+      },
+      newBlob: (bytes: number[]) => ({
+        getDataAsString: () => Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString(),
+      }),
       base64EncodeWebSafe: (bytes: number[]) =>
         Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('base64url'),
     },
@@ -208,7 +242,9 @@ export const loadCodeGsBackend = (
         }
         tokenInfoCount++;
         const idToken = decodeURIComponent(new URL(url).searchParams.get('id_token') ?? '');
-        const payload = tokenPayload(idToken);
+        const payload = JSON.parse(
+          Buffer.from(idToken.split('.')[2] ?? '', 'base64url').toString() || 'null',
+        ) as Record<string, unknown> | null;
         return {
           getResponseCode: () => (payload ? 200 : 400),
           getContentText: () => JSON.stringify(payload ?? { error: 'invalid_token' }),
@@ -274,7 +310,7 @@ export const loadCodeGsBackend = (
   const doPost = (body: Record<string, unknown>): Record<string, unknown> =>
     parse(
       (global.doPost as (e: unknown) => { content: string })({
-        postData: { contents: JSON.stringify(body) },
+        postData: { contents: JSON.stringify({ ...body, idToken: toJwt(body.idToken) }) },
       }),
     );
 

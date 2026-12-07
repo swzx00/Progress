@@ -4,6 +4,8 @@ import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 
+import { productionHtmlPlugin } from './vite-plugins/production-html.ts';
+
 /**
  * 本機開發、且關掉 MSW（VITE_ENABLE_MSW=false）時，讓瀏覽器打 /apps-script-proxy，
  * 由這個 middleware 在 Node 端把整個請求（含 Apps Script 的 302 轉址）都做完，
@@ -61,7 +63,12 @@ export default defineConfig(({ mode }) => {
   const isRealAppsScriptUrl = /^https:\/\/script\.google\.com\//.test(appsScriptUrl);
 
   return {
-    plugins: [vue(), isRealAppsScriptUrl ? appsScriptDevProxyPlugin(appsScriptUrl) : null],
+    plugins: [
+      vue(),
+      isRealAppsScriptUrl ? appsScriptDevProxyPlugin(appsScriptUrl) : null,
+      // GITHUB_SHA：GitHub Actions 內建的環境變數，本機建置沒有
+      productionHtmlPlugin(process.env.GITHUB_SHA),
+    ],
     // 開發固定用 5310（使用者決定）：Google 登入的「已授權的 JavaScript 來源」要協定、網域、埠號完全一樣，
     // 不支援萬用字元，所以每個專案固定一個埠號、在 Google Cloud 登記一次。strictPort：被佔用時直接報錯，
     // 不要自動換成別的埠號（換了就登入不了）。e2e 用 5320（playwright.config.ts），不需要登記

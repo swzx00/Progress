@@ -187,12 +187,12 @@ describe('工作紀錄分頁', () => {
     expect(get({}).error).toBe('缺少 date 參數');
   });
 
-  it('沒設定指令碼屬性 SHEET_ID：回錯誤，不會丟例外', () => {
+  it('沒設定指令碼屬性 SHEET_ID：回錯誤，不會丟例外，原因寫進執行記錄', () => {
     backend = loadCodeGsBackend({ SHEET_ID: '' });
-    expect(get({ date: DAY }).error).toBe('Error: 尚未設定指令碼屬性 SHEET_ID');
-    expect(post({ action: 'create', item: input() }).error).toBe(
-      'Error: 尚未設定指令碼屬性 SHEET_ID',
-    );
+    expect(get({ date: DAY }).error).toBe('後端發生錯誤，請稍後再試');
+    expect(post({ action: 'create', item: input() }).error).toBe('後端發生錯誤，請稍後再試');
+    // 原因寫在執行記錄
+    expect(backend.logs.at(-1)).toContain('尚未設定指令碼屬性 SHEET_ID');
   });
 });
 

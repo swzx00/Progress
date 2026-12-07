@@ -63,3 +63,13 @@ textarea,
 select {
   font-family: inherit;
 }
+
+// 被別的網頁嵌入時的說明（utils/embed-guard.ts）：不掛載 Vue，所以樣式放在全域
+.embedded-notice {
+  padding: 48px 16px;
+  text-align: center;
+
+  &__link {
+    color: var(--color-blue-500);
+  }
+}

@@ -295,6 +295,15 @@ export const describeBackendContract = (getClient: () => BackendClient): void =>
       expectCodeGsMessage(data.error);
     });
 
+    it('一次最多 100 筆：超過就整批退回', async () => {
+      const items = (length: number) => Array.from({ length }, () => input({ 今日工時: 0 }));
+      const data = await post({ action: 'batchCreate', items: items(101) });
+      expect(data.error).toBe('一次最多新增 100 筆');
+      expect(await dayItems()).toEqual([]);
+      await post({ action: 'batchCreate', items: items(100) });
+      expect(await dayItems()).toHaveLength(100);
+    });
+
     it('覆蓋（replace）：工時只算這批，原本的紀錄（含請假）被取代，新紀錄從 1 開始', async () => {
       await create({ 工作目標: 'A', 今日工時: 16 });
       await post({ action: 'create', item: leaveInput({ 今日工時: 8 }) });
