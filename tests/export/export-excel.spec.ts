@@ -202,3 +202,37 @@ describe('樣式（跟 tokens.scss 淺色模式一致）', () => {
     });
   });
 });
+
+describe('公式注入：使用者輸入的內容不會變成公式', () => {
+  const FIELDS = ['交辦單位', '交辦人員', '專案名稱', '專案Repo', '工作目標', '處理內容'];
+
+  it.each([
+    '=1+1',
+    '=HYPERLINK("https://evil.example","點我")',
+    "=cmd|' /C calc'!A0",
+    '+1+1',
+    '-1+1',
+    '@SUM(A1)',
+    '\t=1+1',
+  ])('%j：儲存格是文字，內容一字不差', async (formula) => {
+    const item = makeItem({
+      工作日期: '2026-10-09',
+      交辦單位: formula,
+      交辦人員: formula,
+      專案名稱: formula,
+      專案Repo: [formula],
+      工作目標: formula,
+      處理內容: formula,
+    });
+    // 日期分頁（月份）與月份分頁（季度）
+    for (const period of [monthPeriod(2026, 10), quarterPeriod(2026, 4)]) {
+      const sheet = (await build(period, [item])).worksheets[0]!;
+      for (const field of FIELDS) {
+        const cell = sheet.getRow(2).getCell(columnOf(sheet, field));
+        expect(cell.type, field).toBe(ExcelJS.ValueType.String);
+        expect(cell.formula, field).toBeUndefined();
+        expect(cell.value, field).toBe(formula);
+      }
+    }
+  });
+});
