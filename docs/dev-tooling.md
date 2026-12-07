@@ -32,6 +32,7 @@
   - `check` job：`npm ci` 後依序跑 ESLint、Stylelint、`npm run test:run`、`vue-tsc -b` 與 `vite build --base=/Progress/`（`VITE_*` 給假值）、`npm audit --omit=dev --audit-level=high`、actionlint。各步驟用 `if: always()` 互不依賴，最後在 Summary 列出全部結果
   - `secrets` job：gitleaks 掃描程式碼與完整 git 歷史（`fetch-depth: 0`、`--redact`）。誤判時把 log 中的 Fingerprint 加進 `.gitleaksignore`，不要關掉整條規則
   - `e2e` job：`npx playwright install --with-deps chromium` 後跑 `npm run test:e2e`（mobile／tablet／desktop 三個 Chromium 專案，同本機；Safari／WebKit 的 `npm run test:e2e:safari` 不在 CI 跑）。用 MSW 假後端、不連外、不用 secret；失敗才上傳 `playwright-report/`、`test-results/` 當 artifact（保留 7 天）
+  - `dependency-review` job：只在 PR 觸發（`if: github.event_name == 'pull_request'`），用 GitHub 官方的 `actions/dependency-review-action`（`actions/*`，用標籤即可）比對這次 PR 新增／變更的相依套件，有 high 以上的已知漏洞就擋下（`fail-on-severity: high`），失敗時在 PR 留摘要（`comment-summary-in-pr: on-failure`，故此 job 多給 `pull-requests: write`）。push 事件沒有 base／head 可比，故跳過；公開 repo 免費、不用 secret
   - actionlint、gitleaks 從官方 release 下載固定版本，並用 release 的 checksums 驗證 sha256；升級版本時兩個值一起改
   - Prettier 檢查尚未加入（`src/pages/HomeView.vue` 目前沒通過 `prettier --check`）
 - **`.github/workflows/codeql.yml`**：CodeQL 程式碼資安掃描（`javascript-typescript`、`build-mode: none`）。push／PR 到 `dev`／`main`，以及每週五 01:00（Asia/Taipei，`cron: '0 17 * * 4'`）排程；結果在 GitHub 的 Security 頁籤。`github/codeql-action` 固定完整 commit SHA。公開 repo 免費，不用 secret（私有 repo 需付費的 Code Security，那種情況才要加 `if: visibility == 'public'` 略過；本 repo 公開，不需要）
