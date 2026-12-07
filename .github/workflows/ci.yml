@@ -2,7 +2,7 @@ name: CI
 
 # push 任何分支、對 dev／main 開 PR 時自動檢查：ESLint、Stylelint、單元測試、型別檢查與建置、
 # 套件漏洞（npm audit）、workflow 語法（actionlint），以及程式碼與 git 歷史中的密鑰（gitleaks）。
-# 另有獨立的 e2e job（Playwright，Chromium，MSW 假後端）；CodeQL 程式碼掃描在 codeql.yml。
+# 另有獨立的 e2e job（Playwright，Chromium，MSW 假後端），以及 PR 時的相依套件授權／漏洞審查（dependency-review）；CodeQL 程式碼掃描在 codeql.yml。
 # 本 repo 是公開的：不使用任何 secret，也不使用 pull_request_target。
 
 on:
@@ -214,3 +214,21 @@ jobs:
             test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  # 相依套件審查：只在 PR 跑，比對這次 PR 新增／變更的相依套件，有 high 以上的已知漏洞就擋下
+  # （GitHub 官方 Action，公開 repo 免費，不需 secret）。push 事件沒有 base／head 可比，故跳過
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # 讓 dependency-review 在 PR 失敗時留言摘要
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
