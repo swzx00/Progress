@@ -284,7 +284,7 @@ type DoPostPayload =
   | SaveAutoFillSettingPayload
   | AutoFillNowPayload;
 
-// 匯出 Excel（type=range）一次最多可讀的天數，跟 Code.gs 的 RANGE_MAX_DAYS 一致
+// 匯出 Excel、月份檢視（getRange）一次最多可讀的天數，跟 Code.gs 的 RANGE_MAX_DAYS 一致
 const RANGE_MAX_DAYS = 366;
 
 // YYYY/MM/DD 轉成 UTC 午夜的毫秒數，格式或日期本身不合法回 NaN（同 Code.gs 的 apiDateToUtc_）
@@ -309,67 +309,111 @@ const validateRange = (from: string | null, to: string | null): string | undefin
   return undefined;
 };
 
+/**
+ * 假的身分（同 Code.gs 的 getRole_）：'viewer-token' 是白名單的檢視者、'stranger-token' 是不在白名單的人，
+ * 其他非空的 token 都當成擁有者（本機開發用真的 Google 登入，拿到的是真的 token）
+ */
+const VIEWER_TOKEN = 'viewer-token';
+const STRANGER_TOKEN = 'stranger-token';
+interface Role {
+  email: string;
+  canView: boolean;
+  canEdit: boolean;
+}
+const roleOf = (idToken: string): Role => {
+  if (idToken === VIEWER_TOKEN)
+    return { email: 'viewer@example.com', canView: true, canEdit: false };
+  if (idToken === STRANGER_TOKEN) {
+    return { email: 'stranger@example.com', canView: false, canEdit: false };
+  }
+  return { email: 'owner@example.com', canView: true, canEdit: true };
+};
+
+interface ReadPayload {
+  action: 'getDay' | 'getRange' | 'search' | 'getOptions';
+  date?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  field?: string;
+}
+const READ_ACTIONS: readonly string[] = ['getDay', 'getRange', 'search', 'getOptions'];
+
+// 讀取 action（同 Code.gs 的 readGet_），canView 就可以呼叫
+const readResponse = (body: ReadPayload) => {
+  if (body.action === 'getOptions') {
+    // 跟 Code.gs 的 getRecentItems_ 一樣：近 RECENT_DAYS 天、未刪除、排除請假
+    const cutoff = toDateString(addDays(new Date(), -RECENT_DAYS));
+    const recentItems = filterRecentItems(
+      items.filter((item) => !item.已刪除),
+      cutoff,
+    );
+    return HttpResponse.json({ options, recentItems, workHours, themeMode });
+  }
+
+  if (body.action === 'getRange') {
+    const rangeError = validateRange(body.from ?? null, body.to ?? null);
+    if (rangeError) return HttpResponse.json({ error: rangeError });
+    const from = body.from as string;
+    const to = body.to as string;
+    // YYYY/MM/DD 補零固定長度，字串可以直接比大小（同 Code.gs 的 handleRange_）
+    const rangeItems = items.filter(
+      (item) => item.工作日期 >= from && item.工作日期 <= to && !item.已刪除,
+    );
+    return HttpResponse.json({ items: rangeItems });
+  }
+
+  // 跟 Code.gs 的 handleSearch_ 同一套規則（比對規則共用 matchesSearch）
+  if (body.action === 'search') {
+    const keyword = String(body.q ?? '').trim();
+    const field = body.field || undefined;
+    if (!keyword) return HttpResponse.json({ error: '請輸入搜尋關鍵字' });
+    if (keyword.length > SEARCH_KEYWORD_MAX) {
+      return HttpResponse.json({ error: `搜尋關鍵字不可超過 ${SEARCH_KEYWORD_MAX} 字` });
+    }
+    if (field && !(SEARCH_FIELDS as readonly string[]).includes(field)) {
+      return HttpResponse.json({ error: '不支援的搜尋欄位' });
+    }
+    const matched = items
+      .filter(
+        (item) => !item.已刪除 && matchesSearch(item, { keyword, field: field as SearchField }),
+      )
+      .sort(compareSearchResults);
+    return HttpResponse.json({
+      items: matched.slice(0, SEARCH_MAX_RESULTS),
+      total: matched.length,
+    });
+  }
+
+  if (!body.date) return HttpResponse.json({ error: '缺少 date 參數' });
+  const dayItems = items.filter((item) => item.工作日期 === body.date && !item.已刪除);
+  return HttpResponse.json({ items: dayItems });
+};
+
 export const handlers = [
-  http.get('*/exec', ({ request }) => {
-    const url = new URL(request.url);
-
-    if (url.searchParams.get('type') === 'options') {
-      // 跟 Code.gs 的 getRecentItems_ 一樣：近 RECENT_DAYS 天、未刪除、排除請假
-      const cutoff = toDateString(addDays(new Date(), -RECENT_DAYS));
-      const recentItems = filterRecentItems(
-        items.filter((item) => !item.已刪除),
-        cutoff,
-      );
-      return HttpResponse.json({ options, recentItems, workHours, themeMode });
-    }
-
-    if (url.searchParams.get('type') === 'range') {
-      const rangeError = validateRange(url.searchParams.get('from'), url.searchParams.get('to'));
-      if (rangeError) return HttpResponse.json({ error: rangeError });
-      const from = url.searchParams.get('from') as string;
-      const to = url.searchParams.get('to') as string;
-      // YYYY/MM/DD 補零固定長度，字串可以直接比大小（同 Code.gs 的 handleRange_）
-      const rangeItems = items.filter(
-        (item) => item.工作日期 >= from && item.工作日期 <= to && !item.已刪除,
-      );
-      return HttpResponse.json({ items: rangeItems });
-    }
-
-    // 跟 Code.gs 的 handleSearch_ 同一套規則（比對規則共用 matchesSearch）
-    if (url.searchParams.get('type') === 'search') {
-      const keyword = (url.searchParams.get('q') ?? '').trim();
-      const field = url.searchParams.get('field') || undefined;
-      if (!keyword) return HttpResponse.json({ error: '請輸入搜尋關鍵字' });
-      if (keyword.length > SEARCH_KEYWORD_MAX) {
-        return HttpResponse.json({ error: `搜尋關鍵字不可超過 ${SEARCH_KEYWORD_MAX} 字` });
-      }
-      if (field && !(SEARCH_FIELDS as readonly string[]).includes(field)) {
-        return HttpResponse.json({ error: '不支援的搜尋欄位' });
-      }
-      const matched = items
-        .filter(
-          (item) => !item.已刪除 && matchesSearch(item, { keyword, field: field as SearchField }),
-        )
-        .sort(compareSearchResults);
-      return HttpResponse.json({
-        items: matched.slice(0, SEARCH_MAX_RESULTS),
-        total: matched.length,
-      });
-    }
-
-    const date = url.searchParams.get('date') ?? today;
-    const dayItems = items.filter((item) => item.工作日期 === date && !item.已刪除);
-    return HttpResponse.json({ items: dayItems });
-  }),
+  // 已停用（同 Code.gs 的 doGet）：讀取改走 doPost
+  http.get('*/exec', () => HttpResponse.json({ error: '請登入後使用', code: 'UNAUTHORIZED' })),
 
   http.post('*/exec', async ({ request }) => {
-    const body = (await request.json()) as DoPostPayload;
+    const body = (await request.json()) as DoPostPayload & { idToken?: string };
 
     // Apps Script 網頁應用程式的回應一律是 HTTP 200，錯誤只能放在回應內容的
     // error 欄位裡，這裡刻意不用 { status: 401 } 之類的寫法，貼近真實行為。
     if (!body.idToken) {
-      return HttpResponse.json({ error: '未登入或無權限', code: 'UNAUTHORIZED' });
+      return HttpResponse.json({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
     }
+    const role = roleOf(body.idToken);
+    const forbidden = () => HttpResponse.json({ error: '這個帳號沒有權限', code: 'FORBIDDEN' });
+
+    if ((body.action as string) === 'whoami') return HttpResponse.json(role);
+
+    if (READ_ACTIONS.includes(body.action)) {
+      if (!role.canView) return forbidden();
+      return readResponse(body as unknown as ReadPayload);
+    }
+
+    // 其餘都是擁有者專用（寫入、自動填入設定）
+    if (!role.canEdit) return forbidden();
 
     if (body.action === 'create') {
       const hoursError = validateHours(body.item, body.item.工作日期);
@@ -535,7 +579,7 @@ export const handlers = [
       return HttpResponse.json({ themeMode });
     }
 
-    // 自動填入（AutoFill.gs）：設定只能登入後讀（不放進 doGet）；驗證規則同 validateAutoFill_，
+    // 自動填入（AutoFill.gs）：設定只有擁有者能讀（不放進讀取 action）；驗證規則同 validateAutoFill_，
     // 啟用時真後端會先開對方的試算表找姓名，MSW 沒有對方的試算表，略過這一步
     if (body.action === 'getAutoFillSetting') return HttpResponse.json({ autoFill });
 

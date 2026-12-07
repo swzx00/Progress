@@ -22,9 +22,12 @@ const respond = (body: unknown): void => {
 const postBody = (n = 0): Record<string, unknown> =>
   JSON.parse((fetchMock.mock.calls[n]![1] as RequestInit).body as string);
 
-/** 第 n 次 fetch 的 GET 查詢參數 */
-const getParams = (n = 0): Record<string, string> =>
-  Object.fromEntries(new URL(fetchMock.mock.calls[n]![0] as string).searchParams);
+/** 第 n 次 fetch 的讀取參數（讀取一律 doPost，body 去掉 idToken） */
+const getParams = (n = 0): Record<string, unknown> => {
+  const { idToken, ...rest } = postBody(n);
+  expect(idToken).toBeTruthy();
+  return rest;
+};
 
 /** API 傳回來的紀錄（日期是 YYYY/MM/DD） */
 const apiItem = (overrides: Partial<WorkItem> = {}): WorkItem =>
@@ -40,7 +43,18 @@ const makeInput = (overrides: Partial<WorkItem> = {}): CreateInput => {
   return item as CreateInput;
 };
 
-const load = () => import('@/composables/useWorkItems');
+/** 讀取用的 token 由 useGoogleAuth 注入，這裡換成假的（預設已登入、可以預先讀） */
+const tokenProvider = {
+  getToken: vi.fn<() => Promise<string | null>>(),
+  renewToken: vi.fn<() => Promise<string | null>>(),
+  canPrefetch: vi.fn<() => boolean>(),
+};
+
+const load = async () => {
+  const mod = await import('@/composables/useWorkItems');
+  mod.setReadTokenProvider(tokenProvider);
+  return mod;
+};
 
 beforeEach(() => {
   vi.resetModules();
@@ -48,6 +62,9 @@ beforeEach(() => {
   vi.stubEnv('VITE_ENABLE_MSW', '');
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockReset();
+  tokenProvider.getToken.mockReset().mockResolvedValue('token');
+  tokenProvider.renewToken.mockReset().mockResolvedValue('renewed-token');
+  tokenProvider.canPrefetch.mockReset().mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -194,7 +211,7 @@ describe('讀取單日（fetchByDate）', () => {
     const { useWorkItems } = await load();
     respond({ items: [] });
     await useWorkItems().fetchByDate('2026-10-09');
-    expect(getParams()).toEqual({ date: '2026/10/09' });
+    expect(getParams()).toEqual({ action: 'getDay', date: '2026/10/09' });
   });
 
   it('工作日期、預計期限轉回 YYYY-MM-DD，已刪除的濾掉', async () => {
@@ -271,30 +288,30 @@ describe('讀取範圍與搜尋', () => {
     const { fetchByRange } = await load();
     respond({ items: [apiItem({ 工作日期: '2026/10/01' })] });
     const items = await fetchByRange('2026-10-01', '2026-10-31');
-    expect(getParams()).toEqual({ type: 'range', from: '2026/10/01', to: '2026/10/31' });
+    expect(getParams()).toEqual({ action: 'getRange', from: '2026/10/01', to: '2026/10/31' });
     expect(items[0]!.工作日期).toBe('2026-10-01');
   });
 
-  it('fetchByRange 失敗丟一般 Error（不是 ApiError）', async () => {
-    const { fetchByRange, ApiError } = await load();
+  it('fetchByRange 失敗丟後端的錯誤訊息（沒有錯誤代碼）', async () => {
+    const { fetchByRange } = await load();
     respond({ error: '跨度不可超過 366 天' });
     const promise = fetchByRange('2025-01-01', '2026-12-31');
     await expect(promise).rejects.toThrow('跨度不可超過 366 天');
-    await expect(promise).rejects.not.toBeInstanceOf(ApiError);
+    await expect(promise).rejects.toMatchObject({ code: undefined });
   });
 
   it('searchItems 關鍵字去前後空白，沒指定欄位就不帶 field', async () => {
     const { searchItems } = await load();
     respond({ items: [], total: 0 });
     await searchItems({ keyword: '  官網 改版 ' });
-    expect(getParams()).toEqual({ type: 'search', q: '官網 改版' });
+    expect(getParams()).toEqual({ action: 'search', q: '官網 改版' });
   });
 
   it('searchItems 指定欄位時帶 field', async () => {
     const { searchItems } = await load();
     respond({ items: [], total: 0 });
     await searchItems({ keyword: '官網改版', field: '專案名稱' });
-    expect(getParams()).toEqual({ type: 'search', q: '官網改版', field: '專案名稱' });
+    expect(getParams()).toEqual({ action: 'search', q: '官網改版', field: '專案名稱' });
   });
 
   it('searchItems 回傳 total（超過 200 筆時大於 items 筆數）', async () => {
@@ -322,7 +339,7 @@ describe('fetchDaySummary（表單的預計項次與工時合計）', () => {
       itemCount: 0,
       entries: [],
     });
-    expect(getParams()).toEqual({ date: '2026/10/09' });
+    expect(getParams()).toEqual({ action: 'getDay', date: '2026/10/09' });
   });
 
   it('預計項次是最大項次＋1，中間刪掉一筆也不會撞號', async () => {
@@ -459,7 +476,7 @@ describe('快取與預先讀取（只用在畫面顯示）', () => {
     fetchMock.mockRejectedValueOnce(new Error('離線'));
     prefetchRange('2026-11-01', '2026-11-30');
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(getParams(1)).toEqual({ type: 'range', from: '2026/11/01', to: '2026/11/30' });
+    expect(getParams(1)).toEqual({ action: 'getRange', from: '2026/11/01', to: '2026/11/30' });
   });
 
   it.each([
@@ -507,6 +524,8 @@ describe('快取與預先讀取（只用在畫面顯示）', () => {
     let resolve: (value: unknown) => void = () => undefined;
     fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)));
     prefetchByDate('2026-10-09');
+    // 讀取要先拿 token（非同步），等預先讀取真的送出
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     respond({});
     await work.createItem('token', makeInput());
     resolve({ ok: true, status: 200, json: async () => day('舊的') });
@@ -525,5 +544,66 @@ describe('快取與預先讀取（只用在畫面顯示）', () => {
     respond({ items: [] });
     expect((await fetchDaySummary('2026-10-09')).itemCount).toBe(0);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('讀取要登入（readApi）', () => {
+  it('沒有 token：不送請求，丟 UNAUTHORIZED', async () => {
+    const { fetchByRange } = await load();
+    tokenProvider.getToken.mockResolvedValue(null);
+    await expect(fetchByRange('2026-10-01', '2026-10-31')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('被以 UNAUTHORIZED 退回：續期後用新 token 重送一次', async () => {
+    const { fetchByRange } = await load();
+    respond({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
+    respond({ items: [] });
+    await expect(fetchByRange('2026-10-01', '2026-10-31')).resolves.toEqual([]);
+    expect(tokenProvider.renewToken).toHaveBeenCalledTimes(1);
+    expect(postBody(0).idToken).toBe('token');
+    expect(postBody(1).idToken).toBe('renewed-token');
+  });
+
+  it('續期失敗：不重送，丟原本的 UNAUTHORIZED', async () => {
+    const { fetchByRange } = await load();
+    tokenProvider.renewToken.mockResolvedValue(null);
+    respond({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
+    await expect(fetchByRange('2026-10-01', '2026-10-31')).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('FORBIDDEN 不續期，直接往外丟', async () => {
+    const { fetchByRange } = await load();
+    respond({ error: '這個帳號沒有權限', code: 'FORBIDDEN' });
+    await expect(fetchByRange('2026-10-01', '2026-10-31')).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(tokenProvider.renewToken).not.toHaveBeenCalled();
+  });
+
+  it('fetchByDate 失敗時 errorCode 記下錯誤代碼，下一次讀取清掉', async () => {
+    const { useWorkItems } = await load();
+    const work = useWorkItems();
+    respond({ error: '這個帳號沒有權限', code: 'FORBIDDEN' });
+    await work.fetchByDate('2026-10-09');
+    expect(work.errorCode.value).toBe('FORBIDDEN');
+    respond({ items: [] });
+    await work.fetchByDate('2026-10-10');
+    expect(work.errorCode.value).toBeNull();
+  });
+
+  it('不能預先讀（沒有檢視權限、正在續期）：不送請求', async () => {
+    const { prefetchByDate, prefetchRange } = await load();
+    tokenProvider.canPrefetch.mockReturnValue(false);
+    prefetchByDate('2026-10-09');
+    prefetchRange('2026-10-01', '2026-10-31');
+    await Promise.resolve();
+    expect(tokenProvider.getToken).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

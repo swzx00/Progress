@@ -1,20 +1,20 @@
 # 專案簡介
 
-> 最後更新：2026-12-04
+> 最後更新：2026-12-07
 
 「工作進度」列管系統。取代目前手動維護的 Google Sheet 表單，改用前端頁面輸入/檢視資料，資料實際存放位置仍是 Google Sheet。
 
 - 專案類型：**純前端專案**，沒有自建後端主機。Google Apps Script Web App 扮演「後端 API」的角色，前端（Vue 3 + TS）部署在 GitHub Pages 為靜態站
 - 資料來源：Google Sheet（試算表 ID 放在 Apps Script 的指令碼屬性 `SHEET_ID`，不寫進 repo；全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
 - GitHub repo：https://github.com/swzx00/Progress（public，GitHub Pages 已上線：https://swzx00.github.io/Progress/）
-- 擁有者／唯一寫入者：swzx00@gmail.com
+- 權限：擁有者（唯一寫入者）與檢視白名單的 email 放在 Apps Script 的指令碼屬性 `OWNER_EMAIL`、`VIEWER_EMAILS`，不寫進 repo
 
 # 系統架構總覽
 
 ```
 【身份驗證】使用者 → Google 帳號登入（Google Identity Services）→ 取得 ID Token
 【寫入】前端管理頁 → Apps Script doPost（驗證 ID Token 的 email 是否為擁有者本人）→ Google Sheet
-【讀取】前端（管理頁／檢視頁皆同）→ Apps Script doGet → Google Sheet
+【讀取】前端（要登入）→ Apps Script doPost（驗證 ID Token 的 email 是擁有者或在白名單）→ Google Sheet
 【部署】GitHub Pages（public repo，純靜態）＋ Google Apps Script Web App
 ```
 
@@ -29,7 +29,7 @@
 |---|---|
 | [docs/sheet-schema.md](docs/sheet-schema.md) | Google Sheet 各分頁與欄位的完整說明、請假固定值、已刪除紀錄分頁、自動排序、選項清單分頁（含工時設定欄）、日期儲存格格式 |
 | [docs/auto-fill.md](docs/auto-fill.md) | 自動填入：本日總結每個工作日填進別人的試算表（設定、對方試算表結構、觸發器判斷順序、手動填入、部署） |
-| [docs/api.md](docs/api.md) | Apps Script `doGet`／`doPost` 各 type／action 的參數、回應與驗證、前端登入、本機 CORS proxy |
+| [docs/api.md](docs/api.md) | 權限（擁有者、白名單）、Apps Script `doPost` 各 action 的參數、回應與驗證、前端登入、本機 CORS proxy |
 | [docs/dev-tooling.md](docs/dev-tooling.md) | ESLint／Prettier／Stylelint、VS Code 設定、建置拆檔、npm audit、Node／npm 版本、CI 與 Dependabot |
 | [docs/testing.md](docs/testing.md) | Vitest 測試：指令、測試檔位置、慣例、前後端一致性測試（`Code.gs` ↔ 前端） |
 | [docs/ui/theme.md](docs/ui/theme.md) | 色階選色理由、放假色、字體、深色模式 |
@@ -58,19 +58,21 @@
 
 完整說明見 [docs/api.md](docs/api.md)。
 
-- `doGet`（公開，不需登入）：`date=YYYY/MM/DD`（單日）、`type=options`（選項清單＋近期紀錄＋工時設定＋樣式設定）、`type=range&from&to`（匯出、月份檢視用，最多 366 天）、`type=search&q[&field]`（最多 200 筆）
-- `doPost`（要 Google ID Token，email 必須是擁有者）：`create`／`update`／`delete`／`batchCreate`（可帶 `replace`）／`reorder`／`addOption`／`renameOption`／`deleteOption`／`saveWorkHours`／`saveThemeMode`／`getAutoFillSetting`／`saveAutoFillSetting`／`autoFillNow`（自動填入，實作在 `AutoFill.gs`，另有每個工作日 16 點的時間觸發器 `runAutoFill`，見 [docs/auto-fill.md](docs/auto-fill.md)）
+- `doGet` 已停用（一律回 `UNAUTHORIZED`），讀寫都走 `doPost`、都要 Google ID Token
+- 登入就能呼叫：`whoami`（回 `canView`／`canEdit`）
+- 讀取（擁有者或白名單）：`getDay`（單日）、`getOptions`（選項清單＋近期紀錄＋工時設定＋樣式設定）、`getRange`（匯出、月份檢視用，最多 366 天）、`search`（最多 200 筆）
+- 只有擁有者：`create`／`update`／`delete`／`batchCreate`（可帶 `replace`）／`reorder`／`addOption`／`renameOption`／`deleteOption`／`saveWorkHours`／`saveThemeMode`／`getAutoFillSetting`／`saveAutoFillSetting`／`autoFillNow`（自動填入，實作在 `AutoFill.gs`，另有每個工作日 16 點的時間觸發器 `runAutoFill`，見 [docs/auto-fill.md](docs/auto-fill.md)）
 - 後端一定重複驗證前端的規則（`validateItem_`），API 網址是公開的
-- `doGet` 有讀取快取（`CacheService`，600 秒），`doPost` 寫入後換快取版本；**直接改 Sheet 要執行 `clearReadCache()` 才會馬上生效**，見 [docs/api.md](docs/api.md)
-- `doPost` 驗證登入後先拿 `LockService` 指令碼鎖，寫入一律排隊執行（列號會被同時進來的請求打亂）；日期儲存格一律用試算表時區讀（`getSheetTimeZone_`），不用 `Session.getScriptTimeZone()`
-- Apps Script Web App 網址、OAuth Client ID 可公開；Sheet ID 與 `GOOGLE_CLIENT_ID` 放在指令碼屬性；自動填入通知的 LINE token（`LINE_CHANNEL_ACCESS_TOKEN`，**是密鑰**）與 `LINE_USER_ID` 也只放指令碼屬性，不進程式碼、Sheet 或前端。部署步驟在 `Code.gs` 開頭註解
+- 讀取有快取（`CacheService`，600 秒），寫入後換快取版本；**直接改 Sheet 要執行 `clearReadCache()` 才會馬上生效**，見 [docs/api.md](docs/api.md)
+- 擁有者的 action 驗證後先拿 `LockService` 指令碼鎖，寫入一律排隊執行（讀取不加鎖）（列號會被同時進來的請求打亂）；日期儲存格一律用試算表時區讀（`getSheetTimeZone_`），不用 `Session.getScriptTimeZone()`
+- Apps Script Web App 網址、OAuth Client ID 可公開；Sheet ID、`GOOGLE_CLIENT_ID`、`OWNER_EMAIL`、`VIEWER_EMAILS` 放在指令碼屬性；自動填入通知的 LINE token（`LINE_CHANNEL_ACCESS_TOKEN`，**是密鑰**）與 `LINE_USER_ID` 也只放指令碼屬性，不進程式碼、Sheet 或前端。部署步驟在 `Code.gs` 開頭註解
 
 # 關鍵慣例（容易踩雷）
 
-- **回應一律 HTTP 200**（Apps Script 平台限制），成功／失敗只看回應有沒有 `error`，不能用 `res.ok`。要分辨錯誤類型看 `code`（目前只有 `UNAUTHORIZED`），用 `e instanceof ApiError && e.code === 'UNAUTHORIZED'`，**不比對 `error` 文字**。新增錯誤代碼時 `Code.gs`、`src/mocks/handlers.ts`、`useWorkItems.ts` 的 `ApiErrorCode` 一起改。MSW 也一律回 200
+- **回應一律 HTTP 200**（Apps Script 平台限制），成功／失敗只看回應有沒有 `error`，不能用 `res.ok`。要分辨錯誤類型看 `code`（`UNAUTHORIZED` 登入失效、`FORBIDDEN` 沒有權限），用 `e instanceof ApiError && e.code === 'UNAUTHORIZED'`，**不比對 `error` 文字**。新增錯誤代碼時 `Code.gs`、`src/mocks/handlers.ts`、`useWorkItems.ts` 的 `ApiErrorCode` 一起改。MSW 也一律回 200
 - **`doPost` 一律送 `Content-Type: text/plain;charset=utf-8`**（body 仍是 JSON），不要改成 `application/json` 或加自訂 header：跨網域會觸發 `OPTIONS` 預檢，Apps Script 不回應，正式站寫入全部被 CORS 擋。本機 MSW／dev proxy 不跨網域，測不出來，細節見 [docs/api.md](docs/api.md)
 - **日期格式**：Sheet 與 API 是 `YYYY/MM/DD`；前端內部是 `YYYY-MM-DD`（原生 `<input type="date">` 只吃這個）。兩者轉換**只在 `useWorkItems.ts`**（`toApiDate`／`fromApiDate`／`toApiItem`）。前端日期字串一律用 `src/utils/date.ts`（`toLocalDateString`／`todayString`／`parseLocalDate`／`addDays`），**不要用 `toISOString()`**（台灣凌晨會變前一天，`NDatePicker` 的時間戳會少一天），也不要用 `new Date('YYYY-MM-DD')`（當成 UTC）。例外：`export-excel.ts` 刻意用 UTC 建 Excel 日期
-- **前端登入只是體驗層**：`useGoogleAuth.ts` 的允許清單決定要不要渲染管理功能，真正把關在後端 `doPost`
+- **前端權限只是體驗層**：`canView`／`canEdit` 來自後端 `whoami`，真正把關在後端 `doPost`。沒有 `canView` 時前端不送任何讀取請求，新增讀取一律用 `useWorkItems.ts` 的 `readApi`
 - **登入憑證不存瀏覽器儲存空間**（使用者決定）：ID Token 只放記憶體，不要改存 `localStorage`／`sessionStorage`；長期記住登入靠 Google 自動登入，細節見 [docs/api.md](docs/api.md)「不自動登出」
 - **手動同步清單**（改一處要一起改）：
 
@@ -87,6 +89,7 @@
   | 自動填入設定驗證 | `src/utils/auto-fill.ts` 的 `validateAutoFillSetting`／`AUTO_FILL_*` ↔ `AutoFill.gs` 的 `validateAutoFill_`／`AUTO_FILL_*` ↔ MSW |
   | 樣式設定的值 | `src/composables/useTheme.ts` 的 `THEME_MODES` ↔ `Code.gs` 的 `THEME_MODE_VALUES` ↔ MSW |
   | 近期紀錄 | 前端 `RECENT_DAYS`／`filterRecentItems` ↔ `Code.gs` 的 `getRecentItems_` |
+  | 權限規則 | `Code.gs` 的 `getRole_`、`READ_ACTION_TYPES` ↔ MSW 的 `roleOf`、`READ_ACTIONS` ↔ `useWorkItems.ts` 的 `ReadAction` |
   | MSW 假後端 | `src/mocks/handlers.ts` 整體跟 `Code.gs` 同規則 |
   | 字體、行高 | `src/style.scss` 的 `body` ↔ `App.vue` 的 `themeOverrides.common`（`fontFamily`、`lineHeight`） |
   | 色值 hex | `tokens.scss` ↔ `App.vue` 的 Naive UI overrides ↔ `export-excel.ts` 的 ARGB |
@@ -111,7 +114,7 @@ src/
     handlers.ts            # MSW 假後端（npm run dev 預設啟用），規則跟 Code.gs 手動同步
     browser.ts
   pages/
-    HomeView.vue           # 單一路由（/），依登入狀態切換管理／檢視畫面：isAuthorized 顯示新增/編輯/刪除，否則顯示唯讀畫面
+    HomeView.vue           # 單一路由（/），依登入與權限切換：沒登入只有登入畫面、沒有 canView 顯示沒有檢視權限、只有 canView 是唯讀畫面、canEdit 顯示新增/編輯/刪除
   components/
     WorkItemTable.vue     # 表格排版（管理／檢視畫面共用，:editable 控制是否顯示操作欄，:viewing-today 控制表頭/卡片的今天樣式，month-mode 是月份檢視、search-mode 是搜尋結果）
     WorkItemSearch.vue    # 搜尋欄：輸入框＋推薦選擇下拉＋搜尋按鈕，放在 DateNav 的 search slot
@@ -130,7 +133,7 @@ src/
     AppToast.vue          # Toast（錯誤為主，另有 success 樣式），畫面上方置中，搭配 useToast.ts
     DateNav.vue           # 日／月切換（月份檢視改成 ◀ 上個月／月份選擇器／下個月 ▶／回到本月）；單日：⏮ 上一個工作日 / ◀ 上一天 / 日期選擇器 / 下一天 ▶ / 下一個工作日 ⏭ / 回到今天（今天時改顯示「今天」狀態標示），顯示星期，放假日顯示徽章，日期選擇器今天時用 :deep() 改邊框/文字色，按鈕沒用途時 disabled
   composables/
-    useGoogleAuth.ts      # 登入狀態、ID Token 管理：token 只放記憶體，重新整理靠 Google 自動登入（tryAutoLogin）、需要時才續期（refreshLogin，不在背景續期）、分頁之間用 BroadcastChannel 共用 token、開表單前 ensureFreshLogin、寫入被退回時 withLoginRetry 續期重送；signOut（使用者登出）／clearLogin（登入失效，保留自動登入）
+    useGoogleAuth.ts      # 登入狀態、權限（whoami → canView／canEdit）、ID Token 管理：token 只放記憶體，重新整理靠 Google 自動登入（tryAutoLogin）、需要時才續期（refreshLogin，不在背景續期）、分頁之間用 BroadcastChannel 共用 token、開表單前 ensureFreshLogin、寫入被退回時 withLoginRetry 續期重送；signOut（使用者登出）／clearLogin（登入失效，保留自動登入）
     useWorkItems.ts        # 讀寫 API 呼叫、狀態管理；單日／月份讀過的資料快取在記憶體（先顯示快取、背景再讀），寫入後清空，HomeView 預先讀前後一天／工作日／月（見 docs/ui/date-nav.md）
     useTaiwanHolidays.ts   # 台灣國定假日查詢
     useToast.ts            # Toast 共用狀態（模組層級），showToast(message, type = 'error')／hideToast()
@@ -195,7 +198,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 細節見 `docs/ui/` 各檔案。
 
 - 排版：A 版商務簡潔風（白底、細邊框表格、藍色點綴）；逾期用左側紅色標線＋「逾期」標籤，只做視覺標示、不主動通知
-- 單一路由 `/`（`HomeView.vue`），依 `isAuthorized` 切換管理／唯讀畫面；以**日期**為單位檢視，可切換成以**月份**為單位（`?view=month`，見 [docs/ui/date-nav.md](docs/ui/date-nav.md)）
+- 單一路由 `/`（`HomeView.vue`），依 `canView`／`canEdit` 切換登入／沒有權限／唯讀／管理畫面；以**日期**為單位檢視，可切換成以**月份**為單位（`?view=month`，見 [docs/ui/date-nav.md](docs/ui/date-nav.md)）
 - 按鈕沒有用途時要 disabled，不能點了沒反應
 - 新增／編輯用 Drawer；設定類操作用置中 Modal（手機滿版）；刪除與破壞性動作一律先跳 `ConfirmDialog`（按鈕配置照 Apple HIG）
 - 錯誤一律用 `AppToast`；登入錯誤（`UNAUTHORIZED`）關閉表單並登出，其他錯誤保留畫面讓使用者重試

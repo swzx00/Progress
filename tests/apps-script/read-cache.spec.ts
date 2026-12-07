@@ -23,7 +23,7 @@ const create = (overrides: Partial<WorkItem> = {}) => {
   return res.item as WorkItem;
 };
 const targets = (date = DAY) =>
-  (backend.doGet({ date }).items as WorkItem[]).map((item) => item.工作目標);
+  (backend.read({ date }).items as WorkItem[]).map((item) => item.工作目標);
 /** 直接在 Sheet 上改第 2 列的工作目標（模擬手動編輯，快取不會知道） */
 const editSheetDirectly = (value: string) => {
   const sheet = backend.spreadsheet.getSheetByName('工作紀錄')!;
@@ -59,9 +59,9 @@ describe('讀取快取', () => {
     create({ 工作目標: 'B', 工作日期: OTHER_DAY });
     expect(targets(DAY)).toEqual(['A']);
     expect(targets(OTHER_DAY)).toEqual(['B']);
-    backend.doGet({ type: 'options' });
-    backend.doGet({ type: 'range', from: DAY, to: OTHER_DAY });
-    backend.doGet({ type: 'search', q: 'A' });
+    backend.read({ type: 'options' });
+    backend.read({ type: 'range', from: DAY, to: OTHER_DAY });
+    backend.read({ type: 'search', q: 'A' });
     expect(readKeys()).toHaveLength(5);
   });
 
@@ -94,8 +94,8 @@ describe('讀取快取', () => {
   });
 
   it('錯誤的回應不快取', () => {
-    expect(backend.doGet({}).error).toBe('缺少 date 參數');
-    expect(backend.doGet({ type: 'range', from: 'x', to: 'y' }).error).toBeTruthy();
+    expect(backend.read({}).error).toBe('缺少 date 參數');
+    expect(backend.read({ type: 'range', from: 'x', to: 'y' }).error).toBeTruthy();
     expect(readKeys()).toEqual([]);
   });
 

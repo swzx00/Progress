@@ -3,18 +3,21 @@
  *
  * 部署前要做的事：
  *   1. 「專案設定」→「指令碼屬性」新增 SHEET_ID（這份試算表的 ID）
- *   2. 「專案設定」→「指令碼屬性」新增 GOOGLE_CLIENT_ID（前端 .env 那組，用來驗證 ID Token 的 aud；沒設定時所有寫入都會被拒絕）
- *   3. 部署為網頁應用程式（執行身分：我；存取權限：所有人）
- * 第 3 步第一次執行會跳出 Google 授權畫面，屬於正常流程。
+ *   2. 「專案設定」→「指令碼屬性」新增 GOOGLE_CLIENT_ID（前端 .env 那組，用來驗證 ID Token 的 aud；沒設定時所有請求都會被拒絕）
+ *   3. 「專案設定」→「指令碼屬性」新增 OWNER_EMAIL（擁有者的 Google 帳號，唯一能寫入的人；沒設定時所有請求都會被拒絕）
+ *   4. 「專案設定」→「指令碼屬性」新增 VIEWER_EMAILS（可以檢視的 Google 帳號，多個用逗號隔開；不用檢視者可以不設）。
+ *      每次請求都重新讀，從這裡移除的人下一次讀取就會被擋
+ *   5. 部署為網頁應用程式（執行身分：我；存取權限：所有人）
+ * 第 5 步第一次執行會跳出 Google 授權畫面，屬於正常流程。
+ * 讀取與寫入都走 doPost、都要帶 Google ID Token（見 docs/api.md），doGet 已停用。
  * 自動填入（本日總結 → 別人的試算表）在 AutoFill.gs，跟這個檔案放在同一個專案，部署步驟見那份檔案開頭。
  * 一次性的資料整理函式（舊版月份分頁合併、選項清單整理）放在 Migrations.gs，需要時才貼進專案執行。
- * doGet 有讀取快取（READ_CACHE_SECONDS）：直接在 Sheet 上改資料、執行過 Migrations.gs／LegacyImport.gs 後，
+ * 讀取有快取（READ_CACHE_SECONDS）：直接在 Sheet 上改資料、執行過 Migrations.gs／LegacyImport.gs 後，
  * 想馬上在網站看到就在編輯器執行 clearReadCache()。
  */
 
 // ===== 常數 =====
 
-var OWNER_EMAIL = 'swzx00@gmail.com';
 var OPTIONS_SHEET_NAME = '選項清單';
 // 所有工作紀錄（含請假）都存在這一個分頁（使用者決定，原本是每月一個 YYYY-MM 分頁），
 // 照「工作日期 → 項次」排序，讀取時只先讀「工作日期」一欄找出那天的列，不讀整張分頁
@@ -417,12 +420,64 @@ function dailyHoursError_(otherHours, hours) {
   );
 }
 
-// ===== ID Token 驗證 =====
+// ===== ID Token 驗證、權限 =====
 
-// 回傳驗證通過的 email，驗證失敗回傳 null。前端「允許清單」判斷只是體驗層，
-// 這裡才是真正把關：驗證 token 有效、aud 是自己的 Client ID、email 是擁有者本人。
+// 驗證過的 token 快取在 CacheService（鍵是 token 的 SHA-256），存到 token 過期為止，同一個 token 不用每次都打 tokeninfo
+var TOKEN_CACHE_PREFIX = 'token:';
+// CacheService 存活秒數上限 6 小時
+var TOKEN_CACHE_MAX_SECONDS = 21600;
+
+// email 一律去掉前後空白、轉小寫再比對（Google 帳號不分大小寫）
+function normalizeEmail_(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .trim()
+    .toLowerCase();
+}
+
+// 擁有者（唯一能寫入的人）：指令碼屬性 OWNER_EMAIL，沒設定回傳 null（所有請求都會被拒絕）
+function getOwnerEmail_() {
+  var email = normalizeEmail_(PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL'));
+  return email || null;
+}
+
+// 可以檢視的人：指令碼屬性 VIEWER_EMAILS（逗號隔開）。每次請求都重新讀、不快取，移除後馬上生效
+function getViewerEmails_() {
+  return String(PropertiesService.getScriptProperties().getProperty('VIEWER_EMAILS') || '')
+    .split(',')
+    .map(normalizeEmail_)
+    .filter(function (email) {
+      return email.length > 0;
+    });
+}
+
+// 權限：canEdit 是擁有者本人；canView 是擁有者或 VIEWER_EMAILS 裡的人。前端顯示什麼由 whoami 的結果決定，
+// 真正把關在 doPost（讀取要 canView、寫入要 canEdit）
+function getRole_(email) {
+  var owner = getOwnerEmail_();
+  var canEdit = !!owner && email === owner;
+  return { canView: canEdit || getViewerEmails_().indexOf(email) !== -1, canEdit: canEdit };
+}
+
+function tokenCacheKey_(idToken) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, idToken, Utilities.Charset.UTF_8);
+  return TOKEN_CACHE_PREFIX + Utilities.base64EncodeWebSafe(digest);
+}
+
+// 驗證 Google ID Token，回傳 email（已轉小寫），驗證失敗回傳 null。只確認「是誰」，權限由 getRole_ 判斷：
+// token 有效、aud 是自己的 Client ID、email 已驗證。快取服務出錯時照常打 tokeninfo
 function verifyIdToken_(idToken) {
-  if (!idToken) return null;
+  if (!idToken || typeof idToken !== 'string') return null;
+  var cache = null;
+  var key = null;
+  try {
+    cache = CacheService.getScriptCache();
+    key = tokenCacheKey_(idToken);
+    var cached = cache.get(key);
+    if (cached) return cached;
+  } catch (err) {
+    cache = null;
+  }
+
   var res = UrlFetchApp.fetch(
     'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken),
     { muteHttpExceptions: true },
@@ -431,12 +486,22 @@ function verifyIdToken_(idToken) {
 
   var payload = JSON.parse(res.getContentText());
   var clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
-  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給擁有者帳號的 token 也會通過
+  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給同一個帳號的 token 也會通過
   if (!clientId || payload.aud !== clientId) return null;
-  if (payload.email !== OWNER_EMAIL) return null;
   if (payload.email_verified !== 'true' && payload.email_verified !== true) return null;
+  var email = normalizeEmail_(payload.email);
+  if (!email) return null;
 
-  return payload.email;
+  // tokeninfo 的 exp 是秒（字串），沒有 exp 就不快取
+  var seconds = Math.min(Math.floor(Number(payload.exp) - Date.now() / 1000), TOKEN_CACHE_MAX_SECONDS);
+  if (cache && key && seconds > 0) {
+    try {
+      cache.put(key, email, seconds);
+    } catch (err) {
+      // 存不進快取就算了，下次再打 tokeninfo
+    }
+  }
+  return email;
 }
 
 // ===== 欄位驗證（跟前端 src/validation/work-item.ts 同一套規則，防止繞過前端直接打 API） =====
@@ -844,9 +909,9 @@ function handleSaveThemeMode_(themeMode) {
   return jsonOutput_({ themeMode: getThemeMode_() });
 }
 
-// ===== doGet =====
+// ===== 讀取（getRange）=====
 
-// 匯出 Excel（type=range）一次最多可讀的天數（含頭尾），閏年整年 366 天剛好放得下
+// 匯出 Excel、月份檢視（getRange）一次最多可讀的天數（含頭尾），閏年整年 366 天剛好放得下
 var RANGE_MAX_DAYS = 366;
 
 // YYYY/MM/DD 轉成 UTC 午夜的毫秒數，只用來算兩個日期差幾天；格式或日期本身不合法回 NaN
@@ -887,7 +952,7 @@ function handleRange_(from, to) {
   return jsonOutput_({ items: items });
 }
 
-// ===== 搜尋（type=search）=====
+// ===== 搜尋（search）=====
 // 前端搜尋欄按下搜尋（Enter、搜尋按鈕、點推薦）時查全部資料（使用者決定）。比對規則跟前端
 // src/utils/search-work-items.ts 的 matchesSearch 一致（手動同步），改一處要一起改：
 // - 沒帶 field：交辦單位、交辦人員、專案名稱、專案Repo（#AAA）、工作目標、處理內容、狀態，
@@ -968,7 +1033,7 @@ function handleSearch_(q, field) {
 
 // ===== 讀取快取（CacheService） =====
 
-// doGet 的回應快取起來，同樣的請求不用再讀 Sheet（使用者決定，2026-10-14，讀一次 Sheet 要 2～3 秒）。
+// 讀取 action 的回應快取起來，同樣的請求不用再讀 Sheet（使用者決定，2026-10-14，讀一次 Sheet 要 2～3 秒）。
 // 任何會改資料的 doPost 都換一個新的快取版本（舊的鍵名就再也不會被讀到），用網站操作不會看到舊資料；
 // 直接在 Google Sheet 上手動改（或執行 Migrations.gs、LegacyImport.gs）快取不知道，最多 READ_CACHE_SECONDS
 // 秒後才會看到，急的話在編輯器執行 clearReadCache()
@@ -979,8 +1044,10 @@ var READ_CACHE_VERSION_SECONDS = 21600;
 // CacheService 單一值上限 100KB、鍵名上限 250 字，超過就不快取（照常讀 Sheet）
 var READ_CACHE_MAX_BYTES = 100000;
 var READ_CACHE_MAX_KEY_LENGTH = 240;
-// 只讀不寫的 doPost action：不用換快取版本
+// 擁有者專用、只讀不寫的 action：照寫入的流程（要 canEdit、拿鎖），但不用換快取版本
 var READ_ONLY_ACTIONS = ['getAutoFillSetting'];
+// 讀取 action → 快取鍵與 readGet_ 用的 type（getDay 沒有 type，用 date）。canView 就能呼叫，不拿鎖
+var READ_ACTION_TYPES = { getDay: '', getRange: 'range', search: 'search', getOptions: 'options' };
 
 function getReadCacheVersion_(cache) {
   var version = cache.get(READ_CACHE_VERSION_KEY);
@@ -1034,12 +1101,23 @@ function clearReadCache() {
   Logger.log('已清除讀取快取');
 }
 
+// 讀取 action 的參數 → readGet_ 用的參數（快取鍵也用這份，不含 idToken）
+function readParams_(body) {
+  return {
+    type: READ_ACTION_TYPES[body.action],
+    date: body.date,
+    from: body.from,
+    to: body.to,
+    q: body.q,
+    field: body.field,
+  };
+}
+
 /**
- * 公開讀取（不用登入）。先查快取，沒有才讀 Sheet（readGet_），成功的回應存進快取；錯誤不快取。
- * 快取服務本身出錯時照常讀 Sheet，不影響讀取
+ * 讀取（doPost 驗證過 canView 之後才呼叫）。先查快取，沒有才讀 Sheet（readGet_），成功的回應存進快取；
+ * 錯誤不快取。快取服務本身出錯時照常讀 Sheet，不影響讀取
  */
-function doGet(e) {
-  var params = (e && e.parameter) || {};
+function cachedRead_(params) {
   var cache = null;
   var key = null;
   try {
@@ -1065,7 +1143,12 @@ function doGet(e) {
   return output;
 }
 
-// doGet 實際讀 Sheet 的部分（沒有快取）
+// 已停用：讀取改走 doPost（要登入且在白名單），網址上不帶 token。一律回登入錯誤
+function doGet() {
+  return jsonOutput_({ error: '請登入後使用', code: 'UNAUTHORIZED' });
+}
+
+// 讀取 action 實際讀 Sheet 的部分（沒有快取）
 function readGet_(params) {
   try {
     if (params.type === 'options') {
@@ -1113,9 +1196,24 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     var email = verifyIdToken_(body.idToken);
     if (!email) {
-      // code 給前端判斷錯誤類型（登入錯誤要強制登出回唯讀模式），不要靠比對 error 文字
-      return jsonOutput_({ error: '未登入或無權限', code: 'UNAUTHORIZED' });
+      // code 給前端判斷錯誤類型（登入錯誤要回到登入畫面），不要靠比對 error 文字
+      return jsonOutput_({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
     }
+    var role = getRole_(email);
+
+    // 目前登入的人有哪些權限（前端登入後先問這個，決定顯示什麼畫面）；沒有權限也照常回答
+    if (body.action === 'whoami') {
+      return jsonOutput_({ email: email, canView: role.canView, canEdit: role.canEdit });
+    }
+
+    // 讀取：canView 就可以，不拿鎖（不用跟寫入排隊）
+    if (READ_ACTION_TYPES.hasOwnProperty(body.action)) {
+      if (!role.canView) return forbiddenOutput_();
+      return cachedRead_(readParams_(body));
+    }
+
+    // 其餘都是擁有者專用（寫入、自動填入設定）
+    if (!role.canEdit) return forbiddenOutput_();
 
     // 寫入一律排隊執行：各動作都是「先找列號 → 再寫入 → 最後整張排序」，兩個請求同時進來時
     // 列號會被另一個請求的排序、刪除打亂，寫到別筆紀錄上（Apps Script 的請求是平行執行的）
@@ -1133,6 +1231,11 @@ function doPost(e) {
   } catch (err) {
     return jsonOutput_({ error: String(err) });
   }
+}
+
+// 已登入、但沒有這個動作的權限（不在白名單，或不是擁有者卻要寫入）
+function forbiddenOutput_() {
+  return jsonOutput_({ error: '這個帳號沒有權限', code: 'FORBIDDEN' });
 }
 
 // 依 action 分派到各動作（doPost 驗證完登入、拿到鎖之後呼叫）

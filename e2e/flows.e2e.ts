@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { dataRows } from './helpers';
-import { expect, openHome, test } from './fixtures';
+import { expect, LOGIN_PROMPT, openHome, test } from './fixtures';
 
 /**
  * 完整操作流程：在真的瀏覽器裡新增、編輯、刪除、請假、複製本日、調整順序、搜尋、匯出、本日總結（含自動填入）。
@@ -114,7 +114,9 @@ test('請假：選假別、時數，儲存後是請假列', async ({ page }) => 
   await expect(dailyTotal(page)).toContainText('12hr');
 });
 
-test('複製本日：來源是今天時預設下一個工作日，複製後跳到那天、筆數相同、工時歸零', async ({ page }) => {
+test('複製本日：來源是今天時預設下一個工作日，複製後跳到那天、筆數相同、工時歸零', async ({
+  page,
+}) => {
   await openHome(page);
   await page.getByRole('button', { name: '複製本日' }).click();
   const dialog = page.locator('.copy-day-dialog__panel');
@@ -324,7 +326,7 @@ test('有遮罩時頁面不能捲動、不顯示捲軸：表單上再疊確認�
   await expect.poll(overflow).not.toBe('hidden');
 });
 
-test('重新整理後自動登入，維持管理畫面；按登出後重新整理維持唯讀、不會自動登入回來', async ({
+test('重新整理後自動登入，維持管理畫面；按登出後重新整理只有登入畫面、不會自動登入回來', async ({
   page,
 }) => {
   await openHome(page);
@@ -341,9 +343,10 @@ test('重新整理後自動登入，維持管理畫面；按登出後重新整�
   ).not.toMatch(/\.sig/);
 
   await page.getByRole('button', { name: '登出' }).click();
-  await expect(page.getByText('唯讀模式')).toBeVisible();
+  await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
+  await expect(dataRows(page)).toHaveCount(0);
   await page.reload();
-  await expect(dataRows(page).first()).toBeVisible();
-  await expect(page.getByText('唯讀模式')).toBeVisible();
+  await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
+  await expect(dataRows(page)).toHaveCount(0);
   await expect(addButton).toBeHidden();
 });

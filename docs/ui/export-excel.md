@@ -5,7 +5,7 @@
 - **匯出 Excel**（使用者決定）：`ExportModal.vue` 只負責畫面，範圍、檔名、分頁、欄位、樣式規則集中在 `src/utils/export-excel.ts`
   - Modal 外觀、手機滿版、開關動畫比照 `DaySummaryModal`（`Transition name="export-modal"`）
   - 匯出方式四選一（樣式比照表單的「工作項目 ｜ 請假」切換），範圍都用 `NDatePicker`：年份（`type="year"`，預設今年）／季度（`type="quarter"`，預設本季）／月份（`type="month"`，預設本月）／指定天數（`type="daterange"`，預設 `DateNav` 選到的那天到那天）。指定天數超過 366 天在欄位下方顯示錯誤、不送出（後端也會擋）。`NDatePicker` 的值是本地時間的時間戳，轉 `YYYY-MM-DD` 要用本地的年月日，不能用 `toISOString`
-  - 讀資料用 `useWorkItems.ts` 的 `fetchByRange`（後端 `doGet type=range`），請假紀錄一起匯出，不做逾期標示
+  - 讀資料用 `useWorkItems.ts` 的 `fetchByRange`（後端 `getRange`），請假紀錄一起匯出，不做逾期標示
   - 按「匯出」：按鈕轉圈並停用（「匯出中」），期間不能關閉 Modal、不能切換範圍；成功下載檔案＋success Toast「已匯出 N 筆紀錄」；失敗用錯誤 Toast，Modal 維持開啟可重試（讀取是公開的，不用處理 `UNAUTHORIZED`）；範圍內沒有紀錄不下載，Modal 內顯示「這段期間沒有紀錄」，換範圍就清掉
   - 檔名：`工作進度_2026.xlsx`／`工作進度_2026Q4.xlsx`／`工作進度_2026-10.xlsx`／`工作進度_2026-10-01_2026-10-15.xlsx`
   - **分頁**：年份、季度每月一個「月份分頁」（`2026-10`）；月份、指定天數每天一個「日期分頁」（`10-01 (三)`，星期寫在分頁名稱上），指定天數跨年時改用 `2026-12-31 (四)` 避免同名。沒有紀錄的月份／日子不建分頁。每個分頁照「工作日期 → 項次」排序，表頭凍結、自動篩選（範圍只含表頭＋資料列，不含工時合計列）

@@ -26,7 +26,16 @@ const OPTIONS: WorkItemOptions = {
   專案Repo: ['web'],
 };
 
-const load = async () => (await import('@/composables/useOptions')).useOptions();
+/** 讀取用的 token 由 useGoogleAuth 注入，這裡直接給假的 */
+const load = async () => {
+  const { setReadTokenProvider } = await import('@/composables/useWorkItems');
+  setReadTokenProvider({
+    getToken: async () => 'token',
+    renewToken: async () => null,
+    canPrefetch: () => true,
+  });
+  return (await import('@/composables/useOptions')).useOptions();
+};
 
 beforeEach(() => {
   vi.resetModules();
@@ -42,7 +51,7 @@ afterEach(() => {
 });
 
 describe('fetchOptions', () => {
-  it('讀 type=options，存下選項、近期紀錄（日期轉成 YYYY-MM-DD）、工時設定', async () => {
+  it('用 getOptions 讀（帶 token），存下選項、近期紀錄（日期轉成 YYYY-MM-DD）、工時設定', async () => {
     const store = await load();
     const workHours = { start: '08:30', end: '17:30', breakStart: '12:00', breakEnd: '13:00' };
     respond({
@@ -53,7 +62,7 @@ describe('fetchOptions', () => {
     });
     await store.fetchOptions();
 
-    expect(new URL(fetchMock.mock.calls[0]![0] as string).searchParams.get('type')).toBe('options');
+    expect(postBody()).toEqual({ idToken: 'token', action: 'getOptions' });
     expect(store.options.value).toEqual(OPTIONS);
     expect(store.recentItems.value[0]).toMatchObject({
       工作日期: '2026-10-09',
@@ -108,6 +117,35 @@ describe('fetchOptions', () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await store.fetchOptions();
     expect(store.error.value).toBe('Failed to fetch');
+  });
+});
+
+describe('resetOptions（換帳號、登出）', () => {
+  it('清掉讀過的資料，下次重新讀', async () => {
+    const store = await load();
+    respond({ options: OPTIONS, recentItems: [makeRecent()], themeMode: 'dark' });
+    await store.fetchOptions();
+    store.resetOptions();
+    expect(store.options.value).toBeNull();
+    expect(store.recentItems.value).toEqual([]);
+    expect(store.themeMode.value).toBeNull();
+
+    respond({ options: OPTIONS });
+    await store.fetchOptions();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('讀到一半換帳號：不採用上一個帳號的結果', async () => {
+    const store = await load();
+    let resolve: (value: unknown) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const pending = store.fetchOptions();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    store.resetOptions();
+    resolve({ ok: true, status: 200, json: async () => ({ options: OPTIONS }) });
+    await pending;
+    expect(store.options.value).toBeNull();
+    expect(store.loading.value).toBe(false);
   });
 });
 
