@@ -18,6 +18,7 @@
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test --project=mobile --project=tablet --project=desktop",
+    "test:smoke": "playwright test --config playwright.smoke.config.ts",
     "test:e2e:safari": "playwright test --project=iphone --project=desktop-safari"
   },
   "dependencies": {

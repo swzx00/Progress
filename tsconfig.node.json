@@ -19,5 +19,11 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "vitest.global-setup.ts"]
+  "include": [
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.smoke.config.ts",
+    "vite-plugins/**/*.ts",
+    "vitest.global-setup.ts"
+  ]
 }
