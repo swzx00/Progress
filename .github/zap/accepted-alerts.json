@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "id": "10055",
+    "hosts": ["script.google.com", "script.googleusercontent.com"],
+    "name": "CSP 相關警告（Content Security Policy）",
+    "reason": "掃描對象是正式站的 Apps Script API；CSP 標頭由 Google 的回應（script.google.com / script.googleusercontent.com）送出，Apps Script 的 ContentService 無法設定自訂回應標頭，我們無法控制。我們自家的 CSP 在 GitHub Pages 前端（以 <meta> 送出），由前端目標另行檢視。注意：hosts 已限定 Google 主機，同一條規則若出現在我們自己的網域仍會照常示警。"
+  },
+  {
+    "id": "10098",
+    "hosts": ["script.google.com", "script.googleusercontent.com"],
+    "name": "Cross-Domain Misconfiguration（CORS）",
+    "reason": "同為 Apps Script API 回應的 CORS 標頭，由 Google 送出、不可控。且 API 每個端點都需 Google ID Token 才能讀寫，CORS 寬鬆不會繞過驗證，實際風險低。hosts 已限定 Google 主機。"
+  }
+]
