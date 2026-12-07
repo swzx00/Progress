@@ -54,6 +54,15 @@
     "vitest": "^5.0.3",
     "vue-tsc": "^3.3.14"
   },
+  "overrides": {
+    "glob": "^15.0.2",
+    "editorconfig": {
+      "minimatch": "^11.0.10"
+    },
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
+  },
   "msw": {
     "workerDirectory": [
       "public"
