@@ -4,7 +4,7 @@
 
 - 前端：Vue 3 + TypeScript + Vite，部署為 GitHub Pages 靜態站（部署流程尚未建立）
 - 後端：Google Apps Script 網頁應用程式（`apps-script/Code.gs`），讀寫 Google Sheet
-- 登入：Google 帳號登入，只有擁有者能新增／編輯／刪除，其他人是唯讀畫面
+- 登入：Google 帳號登入，登入後才看得到資料；擁有者能新增／編輯／刪除，白名單的帳號只能檢視
 
 ## 開始開發
 

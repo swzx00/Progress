@@ -16,7 +16,7 @@
 | `tests/unit/utils/*.spec.ts`、`tests/unit/types/*.spec.ts` | 純函式單元測試：日期、工時換算、搜尋比對與標示、本日總結、近期推薦與預填、複製、匯出範圍與檔名、日出日落 |
 | `tests/unit/validation/*.spec.ts` | 表單驗證：`shared/validation-schema.json` 的每條規則、請假規則、每日工時合計訊息 |
 | `tests/apps-script/*.spec.ts` | 前後端一致性：在 Node 載入 `apps-script/Code.gs`，跟前端用同一組案例比對；`Code.gs` 接假的試算表跑後端共同規格與讀寫 Sheet 的細節（見下方） |
-| `tests/unit/composables/*.spec.ts` | API 邊界（`useWorkItems`、`useOptions`）：日期格式只在這裡轉換、回應一律 200 只看 `error`、`UNAUTHORIZED` 的 `ApiError`、已刪除過濾、預計項次與工時合計；台灣假日（`useTaiwanHolidays`）：補班日、連假、跨年、資料抓不到時的備援；登入（`useGoogleAuth`）：解析 ID Token、允許清單、token 只放記憶體、自動登入、需要時才續期（不在背景續期）與失敗處理、分頁之間共用 token（假的 `BroadcastChannel`）、`UNAUTHORIZED` 續期重送、登入按鈕、兩種登出；Toast（`useToast`）：一次一則、新的取代舊的、4 秒自動消失 |
+| `tests/unit/composables/*.spec.ts` | API 邊界（`useWorkItems`、`useOptions`）：日期格式只在這裡轉換、回應一律 200 只看 `error`、`UNAUTHORIZED` 的 `ApiError`、讀取要登入（`readApi` 續期重送）、換帳號清掉資料、已刪除過濾、預計項次與工時合計；台灣假日（`useTaiwanHolidays`）：補班日、連假、跨年、資料抓不到時的備援；登入（`useGoogleAuth`）：解析 ID Token、權限（假的 `whoami`）、token 只放記憶體、自動登入、需要時才續期（不在背景續期）與失敗處理、分頁之間共用 token（假的 `BroadcastChannel`）、`UNAUTHORIZED` 續期重送、登入按鈕、兩種登出；Toast（`useToast`）：一次一則、新的取代舊的、4 秒自動消失 |
 | `tests/unit/components/*.spec.ts` | 元件測試：`WorkItemForm`（項次、送出、24 小時檢查、請假、複製、未儲存確認、預填、工作時段）、`DateNav`（工作日按鈕停用、放假徽章與工時合計）、`WorkItemTable`（排序、上移下移、逾期與請假標示、搜尋結果模式、空狀態）、`WorkItemSearch`（推薦清單、鍵盤操作、清除）、`ExportModal`（匯出範圍換算、天數上限、沒有紀錄）、`CopyDayDialog`、`DaySummaryModal`、`OptionsManagerModal`、`WorkHoursSettingModal`、`ConfirmDialog`、`HighlightText`、`OptionsDropdownState`（選項載入中、載入失敗＋重新載入，`WorkItemForm` 裡四個下拉選單都會顯示）、`AppToast`（錯誤／成功樣式、關閉、一次一則） |
 | `tests/unit/pages/HomeView.spec.ts` | 主畫面流程：存檔、刪除、複製本日、項次調整失敗時的處理（登入錯誤關閉畫面並登出，其他錯誤保留畫面）、複製本日的工時檢查與覆蓋確認 |
 | `tests/backend/contract.ts` | 後端共同規格：MSW 與 `Code.gs` 跑同一組案例（見下方） |
@@ -51,7 +51,7 @@
 `tests/backend/contract.ts` 的 `describeBackendContract` 是一組後端規格：每日項次、改到別天重新編號、`batchCreate` 整批退回與覆蓋、`reorder` 檢查、請假固定值、選項清單同步、匯出範圍與搜尋的參數檢查、自動填入的設定讀寫與驗證、「填入」的驗證（啟用時要開對方試算表的部分 MSW 沒有，只在 `auto-fill.spec.ts` 測）。錯誤訊息比對的原始碼包含 `Code.gs` 與 `AutoFill.gs`。錯誤訊息要跟 `Code.gs` 一樣（固定文字的訊息檢查 `Code.gs` 原始碼裡有沒有這句，組出來的訊息直接呼叫 `Code.gs` 的函式比對）。同一組案例跑兩次：
 
 - `tests/msw/handlers.spec.ts`：用 `msw/node` 對 MSW handlers 發請求（`npm run dev` 預設打的假後端）
-- `tests/apps-script/backend.spec.ts`：`Code.gs` 的 `doGet`／`doPost` 接假的試算表（`extraFiles` 一起載入 `AutoFill.gs`）
+- `tests/apps-script/backend.spec.ts`：`Code.gs` 的 `doGet`／`doPost` 接假的試算表（`extraFiles` 一起載入 `AutoFill.gs`）。讀取用 `backend.read(params, idToken)`（走 `doPost`），權限用 `contract.ts` 的 `OWNER_TOKEN`／`VIEWER_TOKEN`／`STRANGER_TOKEN`（對應 owner／viewer／stranger@example.com，不用真的 email）
 
 兩邊行為不一樣，就會有一邊失敗。MSW 只模擬工時相關的欄位驗證，其他欄位驗證在一致性測試比對。
 
@@ -61,11 +61,11 @@
 
 `tests/apps-script/sheet.spec.ts` 測共同規格看不到的 Sheet 細節：自動建分頁與表頭、儲存格型別、文字欄位不被轉型、每次寫入後排序、超過 1000 列自動補列、手動編輯過的分頁照樣讀得到、已刪除紀錄分頁、選項清單的數字值與連續、`compactOptionsSheet`（`Migrations.gs`，`beforeEach` 用 `extraFiles` 一起載入）、工時設定、登入驗證、近期紀錄、搜尋與匯出範圍、寫入加鎖（`lockCalls`；`lockAvailable: false` 模擬拿不到鎖）。假環境的指令碼時區刻意設成跟試算表不同，`Utilities.formatDate` 收到試算表以外的時區就丟錯，確保日期一律用試算表時區讀。
 
-`tests/apps-script/read-cache.spec.ts` 測 `doGet` 的讀取快取：第二次讀回快取（直接改 Sheet 看不到）、`clearReadCache()`、不同參數各自快取、用網站寫入後快取失效、只讀與沒登入的請求不換版本、錯誤與超過 100KB 的回應不快取、鍵名太長不快取、快取服務異常照常讀寫。假環境的 `CacheService`（內容在 `backend.cache`，不模擬過期；`cacheAvailable: false` 模擬服務異常）。
+`tests/apps-script/read-cache.spec.ts` 測讀取快取：第二次讀回快取（直接改 Sheet 看不到）、`clearReadCache()`、不同參數各自快取、用網站寫入後快取失效、只讀與沒登入的請求不換版本、錯誤與超過 100KB 的回應不快取、鍵名太長不快取、快取服務異常照常讀寫。假環境的 `CacheService`（內容在 `backend.cache`，不模擬過期；`cacheAvailable: false` 模擬服務異常）。
 
-`tests/apps-script/auto-fill.spec.ts` 測自動填入（[auto-fill.md](auto-fill.md)）：`AutoFill.gs` 用 `extraFiles` 跟 `Code.gs` 一起載入；對方試算表用 `backend.newSpreadsheet()` 建、放進 `backend.books`，月份分頁照真的版面排（第 2 列日期、B 欄姓名）。測設定的讀寫與驗證（不從 `doGet` 回傳）、填入文字（含請假時間）、觸發器的每個分支（沒啟用、假日、沒紀錄、工時未滿 8 小時、找不到分頁／日期／姓名、格子已有不同內容不覆蓋、一樣的內容不動、寫入，每個分支的通知內容）、通知（LINE 為主、Email 備援：沒設定、401、連線失敗改寄信，超過 5000 字只截內容、標題與連結保留，通知格式（標題、日期、狀態、內容，填入的內容超過 200 字截斷），每則都附工程部日報表與正式站連結，token 不出現在信與執行記錄）、`testAutoFillNotify`、「填入」按鈕、`installAutoFillTrigger`。測試預設有設定 LINE 的指令碼屬性（`LINE_PROPS`），通知都看 `linePushes`。假環境另外提供：`MailApp`（寄過的信在 `mails`）、LINE push API（`UrlFetchApp` 打 `api.line.me` 的請求在 `linePushes`，`lineResponse` 選項設回應的 HTTP 狀態碼或 `'throw'`）、辦公日曆（`holidays` 選項，年份 → 資料或 HTTP 狀態碼，沒列到的年份 404）、`ScriptApp.newTrigger`（建立、刪除的觸發器在 `triggers`，`existingTriggers` 選項放既有的觸發器）。
+`tests/apps-script/auto-fill.spec.ts` 測自動填入（[auto-fill.md](auto-fill.md)）：`AutoFill.gs` 用 `extraFiles` 跟 `Code.gs` 一起載入；對方試算表用 `backend.newSpreadsheet()` 建、放進 `backend.books`，月份分頁照真的版面排（第 2 列日期、B 欄姓名）。測設定的讀寫與驗證（不從 `getOptions` 回傳）、填入文字（含請假時間）、觸發器的每個分支（沒啟用、假日、沒紀錄、工時未滿 8 小時、找不到分頁／日期／姓名、格子已有不同內容不覆蓋、一樣的內容不動、寫入，每個分支的通知內容）、通知（LINE 為主、Email 備援：沒設定、401、連線失敗改寄信，超過 5000 字只截內容、標題與連結保留，通知格式（標題、日期、狀態、內容，填入的內容超過 200 字截斷），每則都附工程部日報表與正式站連結，token 不出現在信與執行記錄）、`testAutoFillNotify`、「填入」按鈕、`installAutoFillTrigger`。測試預設有設定 LINE 的指令碼屬性（`LINE_PROPS`），通知都看 `linePushes`。假環境另外提供：`MailApp`（寄過的信在 `mails`）、LINE push API（`UrlFetchApp` 打 `api.line.me` 的請求在 `linePushes`，`lineResponse` 選項設回應的 HTTP 狀態碼或 `'throw'`）、辦公日曆（`holidays` 選項，年份 → 資料或 HTTP 狀態碼，沒列到的年份 404）、`ScriptApp.newTrigger`（建立、刪除的觸發器在 `triggers`，`existingTriggers` 選項放既有的觸發器）。
 
-`tests/apps-script/legacy-import.spec.ts` 測一次性匯入 `LegacyImport.gs`：`loadCodeGsBackend({}, { extraFiles: ['LegacyImport.gs'] })` 跟 `Code.gs` 一起載入（同一個 Apps Script 專案共用全域），兩份舊表用 `backend.newSpreadsheet()` 建、放進 `backend.books`（`openById` 用 ID 找）。測分頁名稱與期限的日期解析、Repo 拆行、狀態對應、請假判斷、略過的分頁、項次補號、選項清單排序、預覽不動資料，以及正式匯入後用 `doGet` 讀回來。
+`tests/apps-script/legacy-import.spec.ts` 測一次性匯入 `LegacyImport.gs`：`loadCodeGsBackend({}, { extraFiles: ['LegacyImport.gs'] })` 跟 `Code.gs` 一起載入（同一個 Apps Script 專案共用全域），兩份舊表用 `backend.newSpreadsheet()` 建、放進 `backend.books`（`openById` 用 ID 找）。測分頁名稱與期限的日期解析、Repo 拆行、狀態對應、請假判斷、略過的分頁、項次補號、選項清單排序、預覽不動資料，以及正式匯入後用 `getDay` 讀回來。
 
 ### 隨機輸入測試
 
@@ -80,11 +80,11 @@
 happy-dom 沒有真的排版，量不到高度與寬度，所以版面相關的行為用 Playwright 在真的 Chromium 裡測。`playwright.config.ts` 自己起 `vite`（port 5320，跟開發用的 5310 分開，打 MSW 假後端，不吃本機 `.env`），每個測試跑三種寬度：`mobile`（Pixel 7）、`tablet`（820px）、`desktop`（1280px），對應 CLAUDE.md 的 RWD 斷點。
 
 - `rwd.e2e.ts`：沒有橫向捲軸、手機卡片／平板合併欄／桌面完整欄位、逾期紅線（顏色跟 `tokens.scss` 比對）、國定假日的徽章與空狀態
-- `theme.e2e.ts`：切深色後 `data-theme`、底色、文字色階對調，重新整理後維持；唯讀模式
+- `theme.e2e.ts`：切深色後 `data-theme`、底色、文字色階對調，重新整理後維持；沒登入只有登入畫面、不送讀取請求
 - `clamp-text.e2e.ts`：長文字收合時手機 3 行、平板桌面 2 行，「<展開>」「<收合>」，有滑鼠的裝置才有全文 tooltip
 - `flows.e2e.ts`（只在桌面跑）：新增（含必填、24 小時上限）、編輯（含未儲存確認）、刪除、請假、複製本日、上下移與拖曳排序、搜尋後跳到那天、匯出 Excel 下載、本日總結
 - `month-view.e2e.ts`：日／月切換與網址、共用表頭＋每天一列日期列、每天各自的底色與日期列分隔線（顏色跟 `tokens.scss` 比對）、只能在同一天內調整順序、「回到本月」、沒有橫向捲軸
-- `a11y.e2e.ts`（只在桌面跑）：用 axe-core 掃 WCAG 2.1 A／AA，主畫面、新增表單、搜尋結果在淺色與深色模式各一次，加上唯讀模式；包含文字對比 ≥ 4.5:1
+- `a11y.e2e.ts`（只在桌面跑）：用 axe-core 掃 WCAG 2.1 A／AA，主畫面、新增表單、搜尋結果在淺色與深色模式各一次，加上沒登入的登入畫面；包含文字對比 ≥ 4.5:1
 
 測試用的 Chromium 對中文的下載檔名一律回報成 `download`，所以匯出測試改記下連結的 `download` 屬性來比對檔名；實際瀏覽器下載的檔名要手動確認一次。
 

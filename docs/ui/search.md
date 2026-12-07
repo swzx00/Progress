@@ -2,10 +2,10 @@
 
 > 從 CLAUDE.md 拆出的細節。跨元件的規則（色彩 token、RWD、日期格式、手動同步清單）仍以 CLAUDE.md 為準。
 
-- **搜尋欄**（使用者決定，`WorkItemSearch.vue`，規則集中在 `src/utils/search-work-items.ts`）：搜尋**全部資料**（跨日期），登入與唯讀畫面都有
+- **搜尋欄**（使用者決定，`WorkItemSearch.vue`，規則集中在 `src/utils/search-work-items.ts`）：搜尋**全部資料**（跨日期），管理與唯讀畫面都有
   - **位置**：放在 `DateNav` 的 `search` slot，跟動作按鈕包在同一個 `date-nav__toolbar`。桌面、平板在動作按鈕左邊同一列，最大寬度跟日期切換（`date-nav__switcher`）一樣寬（`--switcher-width`：4 顆 32px 按鈕＋170px 日期選擇器＋4 個 8px 間距，改這幾個寬度時要一起改）；手機在動作按鈕和日期切換中間自成一列
   - **推薦選擇**（打字時）：只用瀏覽器裡已經有的小資料，不打 API——選項清單（交辦單位、交辦人員、專案名稱、專案 Repo）＋近期紀錄（`useOptions` 的 `recentItems`，近 30 天）的工作目標，第一次聚焦時呼叫 `fetchOptions`。包含關鍵字的值（不分大小寫），開頭就符合的排前面，最多 8 筆（`buildSuggestions`），每筆左邊標分類、符合的那段 `blue-700` 粗體；清單第一項固定是「全部欄位｜搜尋「關鍵字」」。上下鍵移動、Enter 送出（沒選推薦就是搜尋全部欄位）、Esc 先關推薦，推薦已關時清除搜尋
-  - **搜尋結果**（按 Enter、搜尋按鈕或點推薦才查）：打後端 `doGet type=search`（`useWorkItems.ts` 的 `searchItems`），每次大約 1–2 秒
+  - **搜尋結果**（按 Enter、搜尋按鈕或點推薦才查）：打後端 `search`（`useWorkItems.ts` 的 `searchItems`），每次大約 1–2 秒
     - 一般搜尋：交辦單位、交辦人員、專案名稱、專案 Repo（`#AAA` 或 `AAA` 都找得到）、工作目標、處理內容、狀態；不分大小寫，空白隔開的每個關鍵字都要出現（AND）
     - 點推薦只搜那個欄位：交辦單位／交辦人員／專案名稱完全相同；專案 Repo 包含那一個；工作目標包含那段文字（同一件工作的目標常會多寫幾個字）
   - **結果呈現**（`HomeView` 的 `searchQuery`／`searchResult`）：表格換成搜尋結果，上方一行「搜尋結果：專案名稱「官網改版」，共 N 筆」＋「結束搜尋」；超過 200 筆加註「只顯示最新的 200 筆」。`WorkItemTable` 的 `search-mode`：照傳進來的順序（工作日期新的在前）、項次欄換成工作日期（`--index-col` 從 32px 加寬成 84px；手機卡片在最上面一行），點日期 emit `goToDate` 跳到那天並結束搜尋；不顯示拖曳把手與上移／下移，編輯、複製、刪除照常（存檔、刪除、複製本日後重新搜尋一次，`refreshAfterChange`）；不套今天／放假的底色
