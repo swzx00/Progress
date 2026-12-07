@@ -116,7 +116,8 @@ jobs:
             echo '未設定 LINE_CHANNEL_ACCESS_TOKEN／LINE_USER_ID，略過 LINE 通知（GitHub 會寄失敗信）'
             exit 0
           fi
-          TEXT="$(printf '⚠️ Progress 正式站冒煙測試失敗\ncommit：%s\n請確認是否回滾：%s' "${COMMIT_SHA}" "${RUN_URL}")"
+          DATE="$(TZ=Asia/Taipei date '+%Y/%m/%d')"
+          TEXT="$(printf '⭐【Progress 工作進度】📢通知\n\n日期：%s\n狀態：正式站部署後冒煙測試失敗\n內容：\n新版已上線但冒煙測試沒通過，請確認是否回滾。\ncommit：%s\n\n執行紀錄：%s' "${DATE}" "${COMMIT_SHA}" "${RUN_URL}")"
           payload="$(jq -n --arg to "$LINE_USER_ID" --arg text "$TEXT" \
             '{to: $to, messages: [{type: "text", text: $text}]}')"
           code="$(curl -sS -o /tmp/line_resp.txt -w '%{http_code}' --max-time 30 -X POST \

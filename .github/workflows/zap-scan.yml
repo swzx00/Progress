@@ -1,10 +1,12 @@
 name: ZAP Scan
 
-# 每月對正式站的 Apps Script 做 OWASP ZAP 被動掃描：送固定的唯讀請求（.github/zap/plan.yaml），
+# 每月對正式站做 OWASP ZAP 被動掃描：送固定的唯讀請求（.github/zap/plan.yaml），
 # 分析回應（安全標頭、CORS、錯誤訊息洩漏等）。不爬網站、不做主動攻擊、不送攻擊流量。
-# 對象是 vars.VITE_APPS_SCRIPT_URL（正式站 /exec，公開值；執行時才替換進 plan，不寫進 repo）。
-# 不帶登入憑證，後端一律回 UNAUTHORIZED，不會寫入任何資料。請求量很少、每月一次，對共用額度影響極小。
-# 報告一律上傳 artifact；有新的中／高風險（不在 .github/zap/accepted-alerts.json）才讓 job 變紅並推 LINE。
+# 兩個對象：(1) Apps Script API＝vars.VITE_APPS_SCRIPT_URL（正式站 /exec，公開值；執行時才替換進 plan，不寫進 repo），
+# (2) 前端 GitHub Pages（https://swzx00.github.io/Progress/）。不帶登入憑證，後端一律回 UNAUTHORIZED、不會寫入。
+# 請求量很少、每月一次，對共用額度影響極小。
+# 報告一律上傳 artifact；有新的中／高風險（比對 .github/zap/accepted-alerts.json 的「pluginid＋主機」後仍存在的）才讓 job 變紅並推 LINE。
+# Google 基礎設施（script.google.com／googleusercontent.com）回應的 CSP／CORS 標頭不可控，已按主機列入接受。
 # 第一次用 workflow_dispatch 手動觸發，之後每月排程。
 
 on:
@@ -58,30 +60,40 @@ jobs:
       - name: 評估中／高風險
         id: evaluate
         run: |
+          # 逐個 site（@host）展開每條警告；接受規則比對「pluginid + 主機」：
+          # 只有當 accepted-alerts.json 有一筆 .id 相符、且該筆 .hosts 為 null 或其中一個字串是這個 host 的子字串時才略過。
+          # 同一條規則若出現在清單外的主機（例如我們自家的 Pages），仍會被視為新風險。
           NEW="$(jq -c --slurpfile acc .github/zap/accepted-alerts.json '
-            [ .site[]?.alerts[]?
+            [ .site[] as $s
+              | (($s["@host"] // $s["@name"]) // "") as $host
+              | $s.alerts[]?
               | select((.riskcode | tonumber) >= 2)
-              | (.pluginid // .alertRef // .name) as $id
-              | select(($acc[0] | index($id)) | not)
-              | { id: $id, name: (.name // .alert), risk: .riskdesc } ]' zap-report/zap-report.json)"
+              | { host: $host, id: (.pluginid // .alertRef // .name), name: (.alert // .name), risk: .riskdesc } as $f
+              | select(
+                  ( $acc[0] | any(
+                      .id == $f.id
+                      and ((.hosts == null) or (.hosts | any(. as $h | $f.host | contains($h))))
+                  ) ) | not
+                )
+              | $f ]' zap-report/zap-report.json)"
           COUNT="$(echo "$NEW" | jq 'length')"
           echo "新的中／高風險數量：${COUNT}"
           {
-            echo '## ZAP 掃描（正式站，被動）'
+            echo '## ZAP 掃描（正式站 API ＋ 前端，被動）'
             echo
             if [ "$COUNT" = '0' ]; then
               echo '沒有新的中／高風險（完整報告已上傳 artifact）'
             else
               echo "發現 ${COUNT} 項新的中／高風險："
               echo '```'
-              echo "$NEW" | jq -r '.[] | "- [\(.risk)] \(.name)（\(.id)）"'
+              echo "$NEW" | jq -r '.[] | "- [\(.risk)] \(.name)（\(.id)）@\(.host)"'
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "count=${COUNT}"
             echo 'summary<<EOF_SUMMARY'
-            echo "$NEW" | jq -r '.[] | "- [\(.risk)] \(.name)（\(.id)）"'
+            echo "$NEW" | jq -r '.[] | "- [\(.risk)] \(.name)（\(.id)）@\(.host)"'
             echo 'EOF_SUMMARY'
           } >> "$GITHUB_OUTPUT"
 
@@ -107,7 +119,8 @@ jobs:
             echo '未設定 LINE secret，略過通知'
             exit 0
           fi
-          TEXT="$(printf '⚠️ Progress ZAP 掃描發現新的中／高風險\n%s\n報告：%s' "${SUMMARY}" "${RUN_URL}")"
+          DATE="$(TZ=Asia/Taipei date '+%Y/%m/%d')"
+          TEXT="$(printf '⭐【Progress 工作進度】📢通知\n\n日期：%s\n狀態：資安掃描發現新的中／高風險\n內容：\nZAP 對正式站的被動掃描發現新的中／高風險：\n%s\n\n報告：%s' "${DATE}" "${SUMMARY}" "${RUN_URL}")"
           payload="$(jq -n --arg to "$LINE_USER_ID" --arg text "$TEXT" '{to: $to, messages: [{type: "text", text: $text}]}')"
           code="$(curl -sS -o /tmp/line_resp.txt -w '%{http_code}' --max-time 30 -X POST \
             'https://api.line.me/v2/bot/message/push' \
