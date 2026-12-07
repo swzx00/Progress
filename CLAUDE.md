@@ -153,6 +153,7 @@ src/
     search-work-items.ts   # 搜尋欄：比對規則（matchesSearch，Code.gs 手動同步）、推薦選擇（buildSuggestions）
     month-view.ts          # 月份檢視：monthRange／shiftMonth／isSameMonth／formatMonthDayLabel／sortByDateAndIndex
     date.ts                # 本地時間的 YYYY-MM-DD 日期字串（toLocalDateString／todayString／parseLocalDate／addDays），前端產生日期字串一律用這裡，不要用 toISOString
+    embed-guard.ts         # 防嵌入：正式版被別的網頁用 iframe 嵌入時不掛載畫面（main.ts 呼叫）
     sun-times.ts           # 日出日落時間（台北，天文公式計算），深色模式「自動」用
     recent-history.ts      # 近期紀錄：下拉推薦（recentUnit／recentAssignee／recentProject／recentRepos／withRecentFirst）、工作目標預填（targetKey／recentByTarget）、存檔後更新（upsertRecentItems）
   validation/
