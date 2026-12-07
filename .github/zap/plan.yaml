@@ -1,11 +1,15 @@
 # OWASP ZAP Automation Framework 設定（.github/workflows/zap-scan.yml 使用）。
 # 只送下面 requestor 列出的唯讀請求（不帶登入），再由被動掃描分析回應（安全標頭、CORS、錯誤訊息洩漏等）；
-# 不爬網站、不做主動掃描、不送攻擊流量。__TARGET_URL__ 由 workflow 以 vars.VITE_APPS_SCRIPT_URL 替換（網址不寫進 repo）。
+# 不爬網站、不做主動掃描、不送攻擊流量。
+# 兩個目標：(1) 正式站 Apps Script API（__TARGET_URL__ 由 workflow 以 vars.VITE_APPS_SCRIPT_URL 替換，網址不寫進 repo），
+# (2) 前端 GitHub Pages（https://swzx00.github.io/Progress/，本就公開）。
+# Google 基礎設施回應的 CSP／CORS 標頭不可控，已在 .github/zap/accepted-alerts.json 按主機接受（只限 Google 主機）。
 env:
   contexts:
-    - name: progress-apps-script
+    - name: progress
       urls:
         - __TARGET_URL__
+        - https://swzx00.github.io/Progress/
   parameters:
     failOnError: true
     failOnWarning: false
@@ -45,6 +49,9 @@ jobs:
         data: '{"action":"whoami"}'
         headers:
           - 'Content-Type: text/plain;charset=utf-8'
+      # 前端（GitHub Pages）：抓首頁，被動分析安全標頭與 <meta> CSP（未登入時回 SPA 外殼）
+      - url: https://swzx00.github.io/Progress/
+        method: GET
 
   - type: passiveScan-wait
     parameters:
