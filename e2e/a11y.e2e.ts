@@ -54,12 +54,11 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test.describe('唯讀模式（沒登入）', () => {
+test.describe('沒登入', () => {
   test.use({ loggedIn: false });
 
-  test('主畫面', async ({ page }) => {
+  test('登入畫面', async ({ page }) => {
     await openHome(page);
-    await expect(page.getByText('唯讀模式')).toBeVisible();
     expect(await scan(page)).toEqual([]);
   });
 });
