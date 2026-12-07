@@ -5,7 +5,7 @@
 - 排版方向：A 版（商務簡潔風）——白底、細邊框表格，藍色系點綴，逾期用左側紅色標線＋小紅標籤提示
 - 色彩管理：一律用 CSS 變數（design token），不寫死 hex，符合開閉原則；淺色、深色兩種模式共用同一組 token，見下方「深色模式」
 - **色彩 token：統一用色階，不分用途**：`src/styles/tokens.scss` 只有一種 token，命名一律是 `--color-<色系>-<階>`（例如 `--color-blue-000`、`--color-black-100`、`--color-red-050`）。元件裡的文字、背景、邊框都直接挑色階使用，**不另外定義 text／surface／border 這類依用途命名的 token**（使用者決定：同一套色階好記、好挑，不想維護兩層命名）
-  - **色值來源**：公司共用設計系統的 primitive 色階，完整檔案在 `D:\cheng\Documents\Project\recruitNew\recruitwebvue\assets\scss\_color.scss`（另一個專案的檔案，不在本 repo 內）。色系名稱對應：`Candidate-Blue` → `blue`、`1111-Black` → `black`（中性灰階）、`1111-Rose` → `red`（危險／錯誤）、`1111-Teal`／`1111-Green`／`1111-Yellow`／`1111-Orange` → `teal`／`green`／`yellow`／`orange`。不自己配色，需要新顏色時先從這份檔案的色階挑
+  - **色值來源**：公司共用設計系統的 primitive 色階，完整檔案是另一個專案 recruitwebvue 的 `assets/scss/_color.scss`（不在本 repo 內）。色系名稱對應：`Candidate-Blue` → `blue`、`1111-Black` → `black`（中性灰階）、`1111-Rose` → `red`（危險／錯誤）、`1111-Teal`／`1111-Green`／`1111-Yellow`／`1111-Orange` → `teal`／`green`／`yellow`／`orange`。不自己配色，需要新顏色時先從這份檔案的色階挑
   - 例外：`purple` 是推算的色階，不在設計系統裡（搜尋結果用），見 [search.md](search.md)
   - 設計系統另有一組品牌紅 `Candidate-Red`（`#cf2323` 系列），跟上面對應成 `red` 的 `1111-Rose` 是不同色階；專案目前沒用到，之後真的需要時不能也叫 `red`，要另外取名（例如 `--color-brand-red-*`）
   - `tokens.scss` 放的是用到的色系的**完整色階**（`000`／`050`／`100`～`1000`），換深淺直接改階數，不用回來加 token；用到新色系（例如 Orange、Purple）時，整組色階從設計系統檔複製進來
@@ -38,8 +38,8 @@
 - **深色模式**（使用者決定）：
   - **切換**：「工具 → 樣式」子選單，或標題旁的月亮／太陽按鈕（未登入也能用，圖示是目前套用的主題，Lucide `moon`／`sun`，ISC 授權），三選一：自動（依日出日落，預設，只有登入才能用）／淺色／深色，目前的選項前面打勾。選擇用 `localStorage`（`theme-mode`）記住，讀寫失敗就當作自動。`main.ts` 掛載前呼叫 `initTheme()`，第一個畫面就是正確的主題
   - **自動**：依台北的日出日落時間切換，日落後到日出前是深色。`src/utils/sun-times.ts` 用天文公式在瀏覽器裡算（演算法參考 SunCalc，BSD-2 授權），不打 API、不要定位權限；台灣各地差幾分鐘，所以地點固定台北。`useTheme` 用 `setTimeout` 排到下一次日出／日落再切換，分頁切回前景（`visibilitychange`）時也重算一次（背景分頁的計時器會被瀏覽器延後）
-  - **「自動」只有登入才能用**（使用者決定，2026-10-12）：用 `isAuthorized` 判斷。未登入時選單只列淺色、深色，打勾的是實際套用的那個（`useTheme` 的 `effectiveMode`）。記住的是「自動」（新訪客預設也是）時，未登入用 `localStorage` 的 `theme-auto-fallback`：**登出當下看到的顏色**（晚上登出就維持深色、白天就維持淺色，之後重新整理、隔天打開都不再跟著日出日落變），從沒登入過的新訪客是淺色。記住的 `theme-mode` 不改，再登入恢復「自動」；未登入時手動選了淺色／深色就以手動選的為準，再登入也維持
-  - 登入狀態由 `HomeView` 呼叫 `setAutoAllowed(isAuthorized)` 告訴 `useTheme`：自動登入（`tryAutoLogin`）完成後才設定，之後跟著登入、登出切換。`initTheme()` 一開始先看「這個瀏覽器登入過」的標記（`progress:auto-login`，見 [api.md](../api.md)「不自動登出」），有的話先照「自動」套用，晚上重新整理才不會在自動登入完成前先閃一下淺色；自動登入失敗就跟登出一樣，維持當下的顏色
+  - **「自動」只有登入才能用**（使用者決定，2026-10-12）：用 `canEdit` 判斷（只有擁有者，白名單的人比照未登入）。未登入時選單只列淺色、深色，打勾的是實際套用的那個（`useTheme` 的 `effectiveMode`）。記住的是「自動」（新訪客預設也是）時，未登入用 `localStorage` 的 `theme-auto-fallback`：**登出當下看到的顏色**（晚上登出就維持深色、白天就維持淺色，之後重新整理、隔天打開都不再跟著日出日落變），從沒登入過的新訪客是淺色。記住的 `theme-mode` 不改，再登入恢復「自動」；未登入時手動選了淺色／深色就以手動選的為準，再登入也維持
+  - 登入狀態由 `HomeView` 呼叫 `setAutoAllowed(canEdit)` 告訴 `useTheme`：自動登入（`tryAutoLogin`）完成後才設定，之後跟著登入、登出切換。`initTheme()` 一開始先看「這個瀏覽器登入過」的標記（`progress:auto-login`，見 [api.md](../api.md)「不自動登出」），有的話先照「自動」套用，晚上重新整理才不會在自動登入完成前先閃一下淺色；自動登入失敗就跟登出一樣，維持當下的顏色
   - **跨裝置同步**（使用者決定，2026-10-12）：擁有者的樣式設定（自動／淺色／深色）存在 Sheet「選項清單」分頁的「樣式設定」欄（後端見 [api.md](../api.md) 的 `saveThemeMode`）。`HomeView` 登入後呼叫 `useOptions` 的 `fetchOptions()`，Sheet 上有設定就 `setMode` 套用；登入時在選單切換樣式就用 `saveThemeMode` 寫回 Sheet（跟 Sheet 上一樣就不寫；寫入失敗只 Toast「樣式沒有同步到其他裝置」，這台照常套用）。未登入的訪客寫不了 Sheet，只記在自己瀏覽器的 `localStorage`（`theme-mode`）；登入時 `localStorage` 也是快取，重新整理的第一個畫面先照上次的設定，讀到 Sheet 後不同才切換
   - **套用方式**：`<html data-theme="light|dark">`。`tokens.scss` 在 `:root[data-theme='dark']` 底下重新定義同一組 token，每個色系的階數上下對調（`000`↔`1000`、`050`↔`900`、`100`↔`800`、`200`↔`700`、`300`↔`600`、`400`↔`500`），元件不用改：淺色模式當背景的淺色階變成深色、當文字的深色階變成淺色。也設 `color-scheme`，原生日期欄、捲軸跟著變深色。Naive UI 換成 `darkTheme`（見上方 `themeOverrides`）
   - **例外（B 版，使用者決定）**：`blue`／`orange`／`yellow`／`purple` 的 `000`、`050` 不對調，改用 `black` 的深色值（`#000`／`#141618`）。表格的今天／放假／搜尋在深色模式只靠表頭（`100`，等於原本的 `800`）與邊框帶色系，斑馬紋維持中性黑灰；手機卡片沒有表頭，只靠卡片外框區分

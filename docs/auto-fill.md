@@ -12,7 +12,7 @@
 | 試算表網址 | 啟用時必填，格式 `https://docs.google.com/spreadsheets/d/{ID}…`（`AUTO_FILL_URL_PATTERN`）；停用時可空白，有填照樣檢查格式 |
 | 姓名 | 啟用時必填，最多 20 個字（`AUTO_FILL_NAME_MAX`），用來找自己那一列 |
 | 儲存時檢查 | 啟用時先開一次對方試算表、在這個月的分頁（還沒建就用第一個分頁）找姓名，打不開或找不到就回錯誤、不存（`checkAutoFillTarget_`）。沒辦法事先確認有沒有**編輯**權限，寫入失敗時才知道 |
-| 讀取 | 只能登入後用 `doPost` 的 `getAutoFillSetting` 讀；**不放進公開的 `doGet type=options`**，對方試算表的網址不會外流 |
+| 讀取 | 只能登入後用 `doPost` 的 `getAutoFillSetting` 讀；**不放進 `getOptions`**，對方試算表的網址不會外流 |
 
 驗證規則與訊息：`AutoFill.gs` 的 `validateAutoFill_` ↔ 前端 `validateAutoFillSetting`（手動同步）。
 
@@ -57,7 +57,7 @@
 1. 先用 **LINE Messaging API** 的 push message（`https://api.line.me/v2/bot/message/push`）推一則文字訊息給自己。設定放在 Apps Script **指令碼屬性**：
    - `LINE_CHANNEL_ACCESS_TOKEN`：LINE Developers 該 channel「Messaging API」分頁發行的 long-lived Channel access token。**是密鑰**，拿到的人能用這個官方帳號發訊息：不寫進程式碼（repo 會公開）、不放 Sheet 或前端、不印在執行記錄或信裡；外流就在同一處 Reissue
    - `LINE_USER_ID`：同一個 channel「Basic settings」的 Your user ID（`U` 開頭）。手機 LINE 要先把官方帳號加為好友，不然推播會失敗
-2. 沒設定、LINE 回非 200（例如 token 失效 401）、連線失敗：改寄信給 `OWNER_EMAIL`，信的最後註明 LINE 為什麼沒送出；原因也寫進執行記錄（`Logger.log`）
+2. 沒設定、LINE 回非 200（例如 token 失效 401）、連線失敗：改寄信給指令碼屬性 `OWNER_EMAIL`（沒設就丟錯），信的最後註明 LINE 為什麼沒送出；原因也寫進執行記錄（`Logger.log`）
 3. 訊息格式（使用者決定，2026-10-15）：第一行是標題「⭐【Progress 工作進度】📢通知」（`AUTO_FILL_NOTICE_TITLE`，也是信的主旨），空一行後是「日期：」「狀態：」（失敗／已完成／測試通知）「內容：」（`buildAutoFillNoticeBody_`），空一行後是連結（`autoFillLinks_`）。信的內文從「日期：」開始。例如：
 
    ```

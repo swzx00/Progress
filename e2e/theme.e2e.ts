@@ -1,5 +1,5 @@
 import { css, tokenColor } from './helpers';
-import { expect, openHome, test } from './fixtures';
+import { expect, LOGIN_PROMPT, openHome, test } from './fixtures';
 
 /** 深色模式：工具 → 樣式（或標題旁的按鈕）切換，套用 <html data-theme>，選擇記在 localStorage */
 const chooseTheme = async (page: import('@playwright/test').Page, label: string) => {
@@ -49,11 +49,17 @@ test('切回淺色', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 });
 
-test('唯讀模式（沒登入）：顯示「唯讀模式」，沒有新增與操作欄', async ({ page, browserName }) => {
+test('沒登入：只顯示登入畫面，不送任何讀取請求', async ({ page, browserName }) => {
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/exec')) reads.push(`${req.method()} ${req.postData() ?? ''}`);
+  });
   await openHome(page);
-  await expect(page.getByText('唯讀模式')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(reads).toEqual([]);
+  await expect(page.locator('.work-item-table__row[data-id]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '新增' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '編輯' })).toHaveCount(0);
+  await expect(page.locator('.work-item-search')).toHaveCount(0);
   // WebKit 攔不到 MSW Service Worker 轉發的請求，載入的是真的 Google 登入腳本，按鈕長得不一樣，只在 Chromium 檢查
   if (browserName !== 'webkit') {
     await expect(page.getByRole('button', { name: '使用 Google 帳戶登入' })).toBeVisible();
@@ -109,12 +115,12 @@ test.describe('自動（依日出日落）只有登入才能用', () => {
       await expect(html).toHaveAttribute('data-theme', 'dark');
 
       await page.getByRole('button', { name: '登出' }).click();
-      await expect(page.getByText('唯讀模式')).toBeVisible();
+      await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
       await expect(html).toHaveAttribute('data-theme', 'dark');
       expect(await themeOptions(page)).toEqual(['淺色', '深色']);
 
       await page.reload();
-      await expect(page.getByText('唯讀模式')).toBeVisible();
+      await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
       await expect(html).toHaveAttribute('data-theme', 'dark');
     });
   });

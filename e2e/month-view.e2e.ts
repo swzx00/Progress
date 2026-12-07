@@ -5,8 +5,10 @@ import { expect, test } from './fixtures';
 
 /**
  * 月份檢視（使用者決定）：日／月切換、共用表頭＋每天一列日期列、底色每天各自判斷、只能在同一天內調整順序。
- * MSW 預設資料：今天（2026/10/07）3 筆、昨天（10/06）1 筆
+ * MSW 預設資料：今天（2026/10/07）3 筆、昨天（10/06）1 筆。資料只給登入的人看，整個檔案都登入
  */
+test.use({ loggedIn: true });
+
 const openMonth = async (page: Page): Promise<void> => {
   await page.goto('/?view=month');
   await expect(dataRows(page)).toHaveCount(4);
@@ -59,8 +61,6 @@ test('底色每天各自判斷：今天藍、其他天黑；平板、桌面日�
 });
 
 test.describe('登入後', () => {
-  test.use({ loggedIn: true });
-
   test('調整順序只在同一天內：下移後那天的順序改變，其他天不動', async ({ page }) => {
     await openMonth(page);
     const today = day(page, 1);

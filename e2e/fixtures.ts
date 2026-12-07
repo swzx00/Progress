@@ -5,11 +5,14 @@ import { test as base, expect, type Page } from '@playwright/test';
  * - 時間固定在 FIXED_NOW（台灣時間的平日上班時間），MSW 的預設資料、「今天」、假日標示才固定
  * - 外部資源換成假的：Google 登入腳本（不連 Google）、台灣行事曆（10/9、10/10 放假）、字型（不下載）
  * - loggedIn: true 時模擬「這個瀏覽器登入過」：localStorage 放自動登入的標記，假的 GIS 在 prompt() 時給擁有者的假 ID Token
- *   （token 只放記憶體，重新整理也是靠自動登入拿回來；MSW 不驗證 token）
+ *   （token 只放記憶體，重新整理也是靠自動登入拿回來；MSW 不驗證簽章，JWT 格式的 token 一律當成擁有者）
+ * - loggedIn: false（預設）只會看到登入畫面，要看資料的測試都要 loggedIn: true
  */
 export const FIXED_NOW = new Date('2026-10-07T10:00:00+08:00');
 export const TODAY = '2026-10-07';
-export const OWNER_EMAIL = 'swzx00@gmail.com';
+export const OWNER_EMAIL = 'owner@example.com';
+/** 沒登入時的登入畫面（只有這個，不讀任何資料） */
+export const LOGIN_PROMPT = '請使用 Google 帳號登入後檢視工作進度';
 
 /** ruyut/TaiwanCalendar 格式的一整年資料：週末與 holidays 放假 */
 const makeCalendar = (year: number, holidays: Record<string, string>) => {
@@ -94,14 +97,15 @@ export const test = base.extend<{ loggedIn: boolean }>({
 });
 
 /**
- * 打開首頁，等今天的紀錄載入完；登入過的瀏覽器再等自動登入完成
- * （自動登入會先跟其他分頁要 token，等一下才呼叫 prompt()，可能比紀錄晚出來）
+ * 打開首頁：登入過的瀏覽器等自動登入完成、今天的紀錄載入完；沒登入等登入畫面出來
  */
 export const openHome = async (page: Page): Promise<void> => {
   await page.goto('/');
-  await expect(page.locator('.work-item-table__row[data-id]').first()).toBeVisible();
   if (await page.evaluate(() => localStorage.getItem('progress:auto-login') === '1')) {
     await expect(page.getByRole('button', { name: '登出' })).toBeVisible();
+    await expect(page.locator('.work-item-table__row[data-id]').first()).toBeVisible();
+  } else {
+    await expect(page.getByText(LOGIN_PROMPT)).toBeVisible();
   }
 };
 

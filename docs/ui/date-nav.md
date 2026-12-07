@@ -2,13 +2,13 @@
 
 > 從 CLAUDE.md 拆出的細節。跨元件的規則（色彩 token、RWD、日期格式、手動同步清單）仍以 CLAUDE.md 為準。
 
-- 管理頁／檢視頁合併成單一元件（`HomeView.vue`）、單一路由（`/`），不再區分 `/manage`：`isAuthorized` 為 true 顯示新增/編輯/刪除操作與登入資訊，否則顯示唯讀畫面（含「唯讀模式」標籤），未登入時仍保留登入按鈕入口
+- 管理頁／檢視頁合併成單一元件（`HomeView.vue`）、單一路由（`/`），不再區分 `/manage`：沒登入只有登入畫面，登入後依 `canView`／`canEdit` 顯示沒有權限、唯讀或管理畫面，見 [api.md](../api.md)「前端登入實作」
 - 前台改成**以日期為單位**呈現（非月份）：「⏮ 上一個工作日 / ◀ 上一天 / 日期選擇器 / 下一天 ▶ / 下一個工作日 ⏭」＋「回到今天」做單日切換，跨月切換對使用者無感，資料都在同一個分頁，Apps Script 依日期讀出那天的列；「上一個工作日／下一個工作日」會跳過連續的假日／週末（含補班日例外），細節見下方「台灣國定假日顯示」
 - **月份檢視**（使用者決定，2026-10-12）：日期切換右邊的「日｜月」分段按鈕（`date-nav__mode`，`v-model:view-mode`，選中的那一顆 `aria-pressed`、淡藍底 `blue-050`＋深藍字 `blue-700`）切換以日／月為單位檢視。手機排在日期切換下一列的最左邊，跟「今天／回到今天」同一列
   - 月份檢視的日期切換是「◀ 上個月 / 月份選擇器（`NDatePicker type="month"`，`yyyy/MM`）/ 下個月 ▶」，沒有上一個／下一個工作日；選擇器加寬補回少掉的兩顆按鈕，總寬度維持 `--switcher-width`，搜尋欄寬度不用跟著改
   - 切月份時日保留，目標月份沒有那一天就用月底（`utils/month-view.ts` 的 `shiftMonth`），切回單日檢視才會回到差不多的位置
   - 不顯示放假徽章與工時合計（使用者決定）；「今天／回到今天」換成「本月／回到本月」，選擇器在本月時一樣換成深藍
-  - `HomeView` 用 `doGet type=range`（`useWorkItems()` 的 `fetchRange`，跟 `fetchByDate` 共用「只採用最後一次」）讀 `selectedDate` 所在月份，同一個月內換日期不重讀；新增、編輯、刪除後重讀整個月；調整順序跟單日一樣先在畫面上套用再存檔，失敗還原。「複製本日」不顯示、工具選單的「本日總結」停用（都以單日為單位）。表格見 [work-item-table.md](work-item-table.md)「月份檢視」
+  - `HomeView` 用 `getRange`（`useWorkItems()` 的 `fetchRange`，跟 `fetchByDate` 共用「只採用最後一次」）讀 `selectedDate` 所在月份，同一個月內換日期不重讀；新增、編輯、刪除後重讀整個月；調整順序跟單日一樣先在畫面上套用再存檔，失敗還原。「複製本日」不顯示、工具選單的「本日總結」停用（都以單日為單位）。表格見 [work-item-table.md](work-item-table.md)「月份檢視」
   - 網址帶 `view=month`（單日檢視不帶，值不對當單日並從網址拿掉），`date` 規則同下
 - **網址帶日期**（使用者決定）：`/?date=YYYY-MM-DD` 開到那天，格式不對或日期不存在（例如 `2026-02-30`）就退回今天，並用 `router.replace` 把錯的 `date` 從網址拿掉（其他參數保留）。之後每次切換日期都用 `router.replace` 把 `date` 寫回網址（不用 `push`，切日期不塞瀏覽紀錄，按上一頁直接離開），重新整理、分享連結都停在同一天；一開始沒帶 `date` 時網址維持乾淨，切過日期才出現。網址由 `HomeView.vue` 的 `syncUrl` 從畫面狀態整個算出來（搜尋條件 `q`／`field` 也在這裡，見 [search.md](search.md)），日期檢查用 `src/utils/date.ts` 的 `isValidDateString`
 - 按鈕沒有實際用途時要 disabled，不能點了沒反應卻看起來可以點：「上一個工作日／下一個工作日」若緊鄰那一天本來就是工作日（按下去效果等同「上一天／下一天」，沒有額外用途）就停用
@@ -23,7 +23,7 @@
   - 桌面、平板（≥ 768px）兩列：第一列是動作按鈕（`actions` slot 包在 `date-nav__actions` 裡，`flex: 1 0 100%` 佔滿整列寬度）靠右；第二列左邊是日期切換（`date-nav__switcher`：⏮ ◀ 日期選擇器 ▶ ⏭），右邊是 `date-nav__status`（放假徽章／工時合計＋今天／回到今天），放不下時 `date-nav__status` 換到下一行並靠右
   - 手機（< 768px）三列：動作按鈕（三顆平均分配整列寬度）→ 日期切換（撐滿整列，⏮ 最左、⏭ 最右，日期選擇器填滿中間）→ 左邊放假徽章／工時合計、右邊今天／回到今天
   - 放假徽章跟工時合計同一個區塊（`date-nav__info`）：放假而且當天沒有紀錄時只顯示放假徽章、不顯示工時合計；放假但有紀錄（例如加班）時兩個都顯示。`DateNav` 用 `hasItems` prop 判斷（`HomeView` 傳 `items.length > 0`）
-  - 沒傳 `actions` slot（未登入）時第一列不渲染
+  - 沒傳 `actions` slot（不能管理）時第一列不渲染
   - 動作按鈕（`HomeView.vue` 的 `home-view__add-btn`）所有寬度都是圖示＋文字：手機三顆平均分配整列寬度，平板、桌面寬度隨內容；按鈕另有 `aria-label`／`title`。「＋ 新增」的「＋」是行內 SVG 的 Lucide `plus` 圖示（ISC 授權），文字是「新增」
 - **`DateNav` 右側動作按鈕的 hover**（使用者決定，`HomeView.vue` 的 `home-view__add-btn`）：實心底的「＋ 新增」滑過變深（`blue-500` → `blue-700`）；框線按鈕滑過改成淡色底＋深一階的文字與框線——請假 `teal-050` 底／`teal-800`，複製本日 `black-050` 底／`black-700`
 
@@ -39,7 +39,7 @@
 
 ## 切換日期的速度：前端快取與預先讀取
 
-使用者決定，2026-10-14（Apps Script 讀一次要 2～3 秒）。後端另外有 `doGet` 的讀取快取，見 [api.md](../api.md)。
+使用者決定，2026-10-14（Apps Script 讀一次要 2～3 秒）。後端另外有讀取快取，見 [api.md](../api.md)。
 
 - **快取**（`useWorkItems.ts` 的 `itemsCache`，模組層級、只放記憶體，重新整理就清掉，最多 `ITEMS_CACHE_MAX`（60）筆，超過丟最舊的）：鍵是單日 `date:YYYY-MM-DD`、月份 `range:from:to`。`fetchByDate`／`fetchRange` 有快取時**先顯示快取、不顯示載入中**，背景再讀一次，內容不同才換 `items`（一樣就不換，畫面不重畫）；背景讀取失敗維持快取、不顯示錯誤。沒有快取照舊：載入中 → 顯示，失敗顯示錯誤
 - **預先讀取**（`HomeView` 的 `prefetchNeighbors`）：目前的畫面讀完後才開始（不跟目前畫面搶），單日讀前後一天與前後一個工作日（`findNextWorkday`，對應 DateNav 的 ◀ ▶ ⏮ ⏭），月份檢視讀前後一個月。已經有快取或正在讀就略過；同一個 key 正在讀時，正式讀取共用同一個請求（`inflight`），不會重複打 API；預先讀取失敗不處理

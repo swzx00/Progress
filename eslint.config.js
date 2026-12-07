@@ -13,5 +13,12 @@ export default defineConfigWithVueTs(
   },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
+  {
+    name: 'app/rules',
+    rules: {
+      // 使用者輸入的內容不可當成 HTML 渲染（XSS），一律用文字插值
+      'vue/no-v-html': 'error',
+    },
+  },
   skipFormatting,
 );

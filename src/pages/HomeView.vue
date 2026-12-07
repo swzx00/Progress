@@ -24,6 +24,7 @@ import { useToast } from '@/composables/useToast';
 import { useToday } from '@/composables/useToday';
 import {
   ApiError,
+  clearItemsCache,
   fetchDaySummary,
   prefetchByDate,
   prefetchRange,
@@ -49,7 +50,10 @@ const {
   idToken,
   userEmail,
   isLoggedIn,
-  isAuthorized,
+  canView,
+  canEdit,
+  roleStatus,
+  fetchRole,
   renderSignInButton,
   tryAutoLogin,
   clearLogin,
@@ -76,19 +80,34 @@ const measureLayout = (): void => {
   dateNavHeight.value = dateNavRef.value?.$el.getBoundingClientRect?.().height ?? 0;
 };
 
+/** 自動登入還沒有結果：先顯示「登入中」，不要閃一下登入畫面 */
+const autoLoginPending = ref(true);
+
 onMounted(() => {
   // 這個瀏覽器登入過、沒按登出：重新整理、重開分頁時在背景用 Google 自動登入（token 不存在瀏覽器裡）
-  // 自動登入完成（成功或失敗）後才依登入狀態決定能不能用「自動」樣式；之後登入、登出跟著切換
+  // 自動登入完成（成功或失敗）後才依登入狀態決定能不能用「自動」樣式（只有擁有者）；之後登入、登出跟著切換
   void tryAutoLogin().finally(() => {
-    setThemeAutoAllowed(isAuthorized.value);
-    watch(isAuthorized, setThemeAutoAllowed);
+    autoLoginPending.value = false;
+    setThemeAutoAllowed(canEdit.value);
+    watch(canEdit, setThemeAutoAllowed);
   });
   measureLayout();
   if (typeof ResizeObserver === 'undefined') return;
   resizeObserver = new ResizeObserver(measureLayout);
   if (headerEl.value) resizeObserver.observe(headerEl.value);
-  if (dateNavRef.value?.$el instanceof Element) resizeObserver.observe(dateNavRef.value.$el);
+  observeDateNav(dateNavRef.value);
 });
+
+// 工具列（DateNav）要有檢視權限才會出現，出現、消失時重新量
+const observeDateNav = (
+  nav: { $el: HTMLElement } | null,
+  previous?: { $el: HTMLElement } | null,
+) => {
+  if (previous?.$el instanceof Element) resizeObserver?.unobserve(previous.$el);
+  if (nav?.$el instanceof Element) resizeObserver?.observe(nav.$el);
+  measureLayout();
+};
+watch(dateNavRef, observeDateNav, { flush: 'post' });
 
 onBeforeUnmount(() => resizeObserver?.disconnect());
 
@@ -104,7 +123,7 @@ type ViewMode = 'day' | 'month';
 
 const selectedDate = ref(urlDate() ?? todayString());
 /**
- * 以日／月為單位檢視（使用者決定）：月份檢視讀 selectedDate 所在月份的全部紀錄（doGet type=range），
+ * 以日／月為單位檢視（使用者決定）：月份檢視讀 selectedDate 所在月份的全部紀錄（getRange），
  * 切回單日檢視回到 selectedDate 那天；網址帶 view=month
  */
 const viewMode = ref<ViewMode>(route.query.view === 'month' ? 'month' : 'day');
@@ -113,6 +132,7 @@ const {
   items,
   loading,
   error,
+  errorCode,
   fetchByDate,
   fetchRange,
   createItem,
@@ -154,11 +174,27 @@ const prefetchNeighbors = async (): Promise<void> => {
   workdays.forEach(prefetchByDate);
 };
 
+// 沒登入、不在白名單時不送任何讀取請求（後端也會擋）；拿到檢視權限才讀
 watch(
-  () => (isMonthView.value ? `month:${selectedDate.value.slice(0, 7)}` : selectedDate.value),
-  () => fetchCurrent().then(prefetchNeighbors),
+  [
+    () => (isMonthView.value ? `month:${selectedDate.value.slice(0, 7)}` : selectedDate.value),
+    canView,
+  ],
+  ([, viewable]) => {
+    if (viewable) void fetchCurrent().then(prefetchNeighbors);
+  },
   { immediate: true },
 );
+
+/**
+ * 讀取被後端退回：登入失效（UNAUTHORIZED，readApi 已經續期重送過一次）就清掉登入回到登入畫面；
+ * 沒有權限（FORBIDDEN，例如被移出白名單）就重新問一次權限，畫面換成「沒有檢視權限」
+ */
+const handleReadErrorCode = (code: string | null | undefined): void => {
+  if (code === 'UNAUTHORIZED') clearLogin();
+  else if (code === 'FORBIDDEN') void fetchRole();
+};
+watch(errorCode, handleReadErrorCode);
 
 const totalHours = computed(() =>
   loading.value ? undefined : items.value.reduce((sum, item) => sum + item.今日工時, 0),
@@ -190,6 +226,7 @@ const runSearch = async (query: SearchQuery): Promise<void> => {
     if (seq !== searchSeq) return;
     searchResult.value = null;
     searchError.value = e instanceof Error ? e.message : '搜尋時發生未知錯誤';
+    if (e instanceof ApiError) handleReadErrorCode(e.code);
   } finally {
     if (seq === searchSeq) searchLoading.value = false;
   }
@@ -251,12 +288,30 @@ const syncUrl = (): void => {
   if (!same) void router.replace({ query });
 };
 
+// 網址帶的搜尋：先填好搜尋欄，有檢視權限後才真的搜尋（見下方 watch canView）
 const initialSearch = urlSearch();
 if (initialSearch) {
   searchText.value = initialSearch.keyword;
-  void runSearch(initialSearch);
+  searchQuery.value = initialSearch;
 }
 syncUrl();
+
+watch(
+  canView,
+  (viewable) => {
+    if (viewable && searchQuery.value) void runSearch(searchQuery.value);
+  },
+  { immediate: true },
+);
+
+// 換帳號（含登出）：清掉上一個人讀過的資料，下一個人重新讀
+watch(userEmail, (email, previous) => {
+  if (email === previous) return;
+  clearItemsCache();
+  resetOptions();
+  searchResult.value = null;
+  searchError.value = null;
+});
 
 watch(selectedDate, () => {
   dateInUrl = true;
@@ -306,48 +361,45 @@ watch([signInButtonEl, isDark], ([el, dark]) => {
 });
 const THEME_KEY_PREFIX = 'theme:';
 const themeOptions = computed<DropdownOption[]>(() =>
-  THEME_MODES.filter(({ mode }) => mode !== 'auto' || isAuthorized.value).map(
-    ({ mode, label }) => ({
-      label,
-      key: `${THEME_KEY_PREFIX}${mode}`,
-      icon: () =>
-        h(
-          'span',
-          { class: 'home-view__theme-check', 'aria-hidden': 'true' },
-          mode === themeMode.value ? '✓' : '',
-        ),
-    }),
-  ),
+  THEME_MODES.filter(({ mode }) => mode !== 'auto' || canEdit.value).map(({ mode, label }) => ({
+    label,
+    key: `${THEME_KEY_PREFIX}${mode}`,
+    icon: () =>
+      h(
+        'span',
+        { class: 'home-view__theme-check', 'aria-hidden': 'true' },
+        mode === themeMode.value ? '✓' : '',
+      ),
+  })),
 );
 /**
  * 樣式設定跨裝置同步（使用者決定）：登入後讀「選項清單」分頁的「樣式設定」套用，登入時切換樣式就寫回 Sheet。
  * 未登入（訪客）寫不了 Sheet，只記在自己瀏覽器的 localStorage（useTheme）；localStorage 也是登入時的快取，
  * 讓重新整理的第一個畫面先照上次的設定，讀到 Sheet 後不同才切換
  */
-const { themeMode: savedThemeMode, fetchOptions, saveThemeMode } = useOptions();
+const { themeMode: savedThemeMode, fetchOptions, saveThemeMode, resetOptions } = useOptions();
 
 const onThemeSelect = (key: string): void => {
   const next = key.slice(THEME_KEY_PREFIX.length) as ThemeMode;
   setThemeMode(next);
-  if (!isAuthorized.value || !idToken.value || next === savedThemeMode.value) return;
-  void withLoginRetry(idToken.value, (token) => saveThemeMode(token, next)).catch(
-    (e: unknown) => {
-      // 只是沒同步到 Sheet，這台裝置的樣式照常生效
-      showToast(
-        e instanceof Error ? `樣式沒有同步到其他裝置：${e.message}` : '樣式沒有同步到其他裝置',
-      );
-      if (e instanceof ApiError && e.code === 'UNAUTHORIZED') clearLogin();
-    },
-  );
+  if (!canEdit.value || !idToken.value || next === savedThemeMode.value) return;
+  void withLoginRetry(idToken.value, (token) => saveThemeMode(token, next)).catch((e: unknown) => {
+    // 只是沒同步到 Sheet，這台裝置的樣式照常生效
+    showToast(
+      e instanceof Error ? `樣式沒有同步到其他裝置：${e.message}` : '樣式沒有同步到其他裝置',
+    );
+    if (e instanceof ApiError && e.code === 'UNAUTHORIZED') clearLogin();
+  });
 };
 
-// 登入後讀 Sheet 上的樣式設定（選項清單已經讀過就直接用），有設定就套用到這台裝置
+// 擁有者登入後讀 Sheet 上的樣式設定（選項清單已經讀過就直接用），有設定就套用到這台裝置。
+// 樣式是擁有者自己的設定，白名單的人不套用
 watch(
-  isAuthorized,
-  async (authorized) => {
-    if (!authorized) return;
+  canEdit,
+  async (editable) => {
+    if (!editable) return;
     await fetchOptions();
-    if (isAuthorized.value && savedThemeMode.value) setThemeMode(savedThemeMode.value);
+    if (canEdit.value && savedThemeMode.value) setThemeMode(savedThemeMode.value);
   },
   { immediate: true },
 );
@@ -437,7 +489,7 @@ const closeForm = (): void => {
 
 /**
  * 儲存失敗一律用 Toast 提示：
- * - 登入錯誤（沒有 token，或後端回 UNAUTHORIZED，例如 token 過期）：關閉表單並強制登出，回到唯讀模式。
+ * - 登入錯誤（沒有 token，或後端回 UNAUTHORIZED，例如 token 過期）：關閉表單並強制登出，回到登入畫面。
  *   後端回 UNAUTHORIZED 時 withLoginRetry 已經先續期重送過一次，還是失敗才會走到這裡
  * - 其他錯誤（欄位驗證、找不到紀錄、網路錯誤等）：表單維持開啟、保留已填內容，讓使用者修正後重送
  */
@@ -676,7 +728,7 @@ const closeDeleteConfirm = (): void => {
 
 /**
  * 刪除失敗比照儲存，一律用 Toast 提示：
- * - 登入錯誤（沒有 token，或後端回 UNAUTHORIZED）：關閉確認對話框並強制登出，回到唯讀模式
+ * - 登入錯誤（沒有 token，或後端回 UNAUTHORIZED）：關閉確認對話框並強制登出，回到登入畫面
  * - 其他錯誤（找不到紀錄、網路錯誤等）：確認對話框維持開啟，讓使用者直接重試或取消
  */
 const handleDeleteUnauthorized = (message: string): void => {
@@ -731,7 +783,6 @@ const onWorkHoursUnauthorized = (): void => {
   <div class="home-view" :style="{ '--sticky-offset': `${dateNavHeight}px` }">
     <header ref="headerEl" class="home-view__header">
       <h1 class="home-view__title">工作進度</h1>
-      <span v-if="!isAuthorized" class="home-view__badge">唯讀模式</span>
       <NDropdown trigger="click" :options="themeOptions" @select="onThemeSelect">
         <button
           type="button"
@@ -771,7 +822,7 @@ const onWorkHoursUnauthorized = (): void => {
           </svg>
         </button>
       </NDropdown>
-      <div v-if="isAuthorized" class="home-view__account">
+      <div v-if="canEdit" class="home-view__account">
         <span class="home-view__avatar">{{ userEmail?.charAt(0).toUpperCase() }}</span>
         <span class="home-view__email">{{ userEmail }}</span>
         <NDropdown trigger="click" :options="toolOptions" @select="onToolSelect">
@@ -794,188 +845,219 @@ const onWorkHoursUnauthorized = (): void => {
         </NDropdown>
         <button type="button" class="home-view__signout-btn" @click="signOut">登出</button>
       </div>
-      <div v-else-if="isLoggedIn" class="home-view__unauthorized">
-        <span>{{ userEmail }} 沒有管理權限</span>
+      <!-- 白名單的人（只能檢視）、還在確認權限、沒有權限：只有帳號與登出 -->
+      <div v-else-if="isLoggedIn" class="home-view__account">
+        <span class="home-view__avatar">{{ userEmail?.charAt(0).toUpperCase() }}</span>
+        <span class="home-view__email">{{ userEmail }}</span>
         <button type="button" class="home-view__signout-btn" @click="signOut">登出</button>
       </div>
-      <div v-else ref="signInButtonEl" class="home-view__signin"></div>
     </header>
 
-    <DateNav
-      ref="dateNavRef"
-      v-model="selectedDate"
-      v-model:view-mode="viewMode"
-      :total-hours="totalHours"
-      :has-items="items.length > 0"
-      :searching="searchQuery !== null"
-    >
-      <template #search>
-        <WorkItemSearch v-model="searchText" @search="runSearch" @clear="clearSearch" />
-      </template>
-      <template v-if="isAuthorized" #actions>
-        <button
-          v-if="canCopyDay"
-          type="button"
-          class="home-view__add-btn home-view__add-btn--copy-day"
-          title="複製本日"
-          aria-label="複製本日"
-          @click="openCopyDay"
-        >
-          <!-- 圖示：Lucide files（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
-          <svg
-            class="home-view__add-btn-icon"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8" />
-            <path
-              d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"
-            />
-            <path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1" />
-          </svg>
-          複製本日
-        </button>
-        <button
-          type="button"
-          class="home-view__add-btn home-view__add-btn--leave"
-          title="請假"
-          aria-label="請假"
-          @click="openLeaveForm"
-        >
-          <!-- 圖示：Lucide coffee（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
-          <svg
-            class="home-view__add-btn-icon"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M10 2v2" />
-            <path d="M14 2v2" />
-            <path
-              d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"
-            />
-            <path d="M6 2v2" />
-          </svg>
-          請假
-        </button>
-        <button
-          type="button"
-          class="home-view__add-btn"
-          title="新增"
-          aria-label="新增"
-          @click="openCreateForm"
-        >
-          <!-- 圖示：Lucide plus（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
-          <svg
-            class="home-view__add-btn-icon"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M5 12h14" />
-            <path d="M12 5v14" />
-          </svg>
-          新增
-        </button>
-      </template>
-    </DateNav>
-
-    <!-- 搜尋結果：載入中、錯誤（可重新搜尋）、結果（含沒有符合的空狀態） -->
-    <template v-if="searchQuery">
-      <AppLoading v-if="searchLoading" label="搜尋中…" class="home-view__loading" />
-      <div v-else-if="searchError" class="home-view__error">
-        <span class="home-view__error-icon" aria-hidden="true">⚠</span>
-        <span>{{ searchError }}</span>
-        <button type="button" class="home-view__retry-btn" @click="runSearch(searchQuery)">
-          重新載入
-        </button>
+    <!--
+      資料只給登入且有檢視權限的人看（使用者決定）：沒登入只顯示登入畫面，登入後先問後端權限（whoami），
+      不在白名單顯示「沒有檢視權限」；這些狀態都不送讀取請求
+    -->
+    <template v-if="!isLoggedIn">
+      <AppLoading v-if="autoLoginPending" label="登入中…" class="home-view__loading" />
+      <div v-else class="home-view__gate">
+        <p class="home-view__gate-text">請使用 Google 帳號登入後檢視工作進度</p>
+        <div ref="signInButtonEl" class="home-view__signin"></div>
       </div>
-      <template v-else-if="searchResult">
-        <div class="home-view__search-summary" role="status">
-          <span>
-            搜尋結果：{{ searchSummaryLabel }}「<strong class="home-view__search-keyword">{{
-              searchQuery.keyword
-            }}</strong
-            >」，共 {{ searchResult.total }} 筆<template
-              v-if="searchResult.total > searchResult.items.length"
-              >，只顯示最新的 {{ SEARCH_MAX_RESULTS }} 筆</template
+    </template>
+    <AppLoading
+      v-else-if="roleStatus === 'idle' || roleStatus === 'loading'"
+      label="確認權限中…"
+      class="home-view__loading"
+    />
+    <div v-else-if="roleStatus === 'error'" class="home-view__error home-view__error--centered">
+      <span class="home-view__error-icon" aria-hidden="true">⚠</span>
+      <span>無法確認帳號權限</span>
+      <div class="home-view__error-actions">
+        <button type="button" class="home-view__retry-btn" @click="fetchRole">重新載入</button>
+        <button type="button" class="home-view__retry-btn" @click="signOut">登出</button>
+      </div>
+    </div>
+    <div v-else-if="!canView" class="home-view__gate">
+      <p class="home-view__gate-text">這個帳號（{{ userEmail }}）沒有檢視權限</p>
+      <button type="button" class="home-view__retry-btn" @click="signOut">登出</button>
+    </div>
+    <template v-else>
+      <DateNav
+        ref="dateNavRef"
+        v-model="selectedDate"
+        v-model:view-mode="viewMode"
+        :total-hours="totalHours"
+        :has-items="items.length > 0"
+        :searching="searchQuery !== null"
+      >
+        <template #search>
+          <WorkItemSearch v-model="searchText" @search="runSearch" @clear="clearSearch" />
+        </template>
+        <template v-if="canEdit" #actions>
+          <button
+            v-if="canCopyDay"
+            type="button"
+            class="home-view__add-btn home-view__add-btn--copy-day"
+            title="複製本日"
+            aria-label="複製本日"
+            @click="openCopyDay"
+          >
+            <!-- 圖示：Lucide files（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
+            <svg
+              class="home-view__add-btn-icon"
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
             >
-          </span>
-          <button type="button" class="home-view__signout-btn" @click="clearSearch">
-            結束搜尋
+              <path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8" />
+              <path
+                d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"
+              />
+              <path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1" />
+            </svg>
+            複製本日
+          </button>
+          <button
+            type="button"
+            class="home-view__add-btn home-view__add-btn--leave"
+            title="請假"
+            aria-label="請假"
+            @click="openLeaveForm"
+          >
+            <!-- 圖示：Lucide coffee（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
+            <svg
+              class="home-view__add-btn-icon"
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M10 2v2" />
+              <path d="M14 2v2" />
+              <path
+                d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"
+              />
+              <path d="M6 2v2" />
+            </svg>
+            請假
+          </button>
+          <button
+            type="button"
+            class="home-view__add-btn"
+            title="新增"
+            aria-label="新增"
+            @click="openCreateForm"
+          >
+            <!-- 圖示：Lucide plus（https://lucide.dev，ISC 授權），路徑取自 lucide-static 1.52.0 -->
+            <svg
+              class="home-view__add-btn-icon"
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M5 12h14" />
+              <path d="M12 5v14" />
+            </svg>
+            新增
+          </button>
+        </template>
+      </DateNav>
+
+      <!-- 搜尋結果：載入中、錯誤（可重新搜尋）、結果（含沒有符合的空狀態） -->
+      <template v-if="searchQuery">
+        <AppLoading v-if="searchLoading" label="搜尋中…" class="home-view__loading" />
+        <div v-else-if="searchError" class="home-view__error">
+          <span class="home-view__error-icon" aria-hidden="true">⚠</span>
+          <span>{{ searchError }}</span>
+          <button type="button" class="home-view__retry-btn" @click="runSearch(searchQuery)">
+            重新載入
           </button>
         </div>
-        <WorkItemTable
-          :items="searchResult.items"
-          :today="today"
-          :editable="isAuthorized"
-          search-mode
-          :search-keyword="searchQuery.keyword"
-          :search-field="searchQuery.field"
-          @edit="openEditForm"
-          @copy="openCopyForm"
-          @delete="openDeleteConfirm"
-          @go-to-date="goToDate"
-        />
+        <template v-else-if="searchResult">
+          <div class="home-view__search-summary" role="status">
+            <span>
+              搜尋結果：{{ searchSummaryLabel }}「<strong class="home-view__search-keyword">{{
+                searchQuery.keyword
+              }}</strong
+              >」，共 {{ searchResult.total }} 筆<template
+                v-if="searchResult.total > searchResult.items.length"
+                >，只顯示最新的 {{ SEARCH_MAX_RESULTS }} 筆</template
+              >
+            </span>
+            <button type="button" class="home-view__signout-btn" @click="clearSearch">
+              結束搜尋
+            </button>
+          </div>
+          <WorkItemTable
+            :items="searchResult.items"
+            :today="today"
+            :editable="canEdit"
+            search-mode
+            :search-keyword="searchQuery.keyword"
+            :search-field="searchQuery.field"
+            @edit="openEditForm"
+            @copy="openCopyForm"
+            @delete="openDeleteConfirm"
+            @go-to-date="goToDate"
+          />
+        </template>
       </template>
-    </template>
 
-    <AppLoading v-else-if="loading" class="home-view__loading" />
-    <div v-else-if="error" class="home-view__error">
-      <span class="home-view__error-icon" aria-hidden="true">⚠</span>
-      <span>{{ error }}</span>
-    </div>
-    <!-- 月份檢視（使用者決定）：每天一列日期列，底色每天各自判斷；點日期跳到那天的單日檢視，只能在同一天內調整順序 -->
-    <WorkItemTable
-      v-else-if="isMonthView"
-      :items="items"
-      :today="today"
-      :editable="isAuthorized"
-      month-mode
-      :day-off-label-of="getDayOffLabel"
-      :reordering="reordering"
-      @edit="openEditForm"
-      @copy="openCopyForm"
-      @reorder="onReorder"
-      @delete="openDeleteConfirm"
-      @go-to-date="goToDate"
-    />
-    <WorkItemTable
-      v-else
-      :items="items"
-      :today="today"
-      :editable="isAuthorized"
-      :viewing-today="isViewingToday"
-      :day-off-label="dayOffLabel"
-      @edit="openEditForm"
-      :reordering="reordering"
-      @copy="openCopyForm"
-      @reorder="onReorder"
-      @delete="openDeleteConfirm"
-    />
+      <AppLoading v-else-if="loading" class="home-view__loading" />
+      <div v-else-if="error" class="home-view__error">
+        <span class="home-view__error-icon" aria-hidden="true">⚠</span>
+        <span>{{ error }}</span>
+      </div>
+      <!-- 月份檢視（使用者決定）：每天一列日期列，底色每天各自判斷；點日期跳到那天的單日檢視，只能在同一天內調整順序 -->
+      <WorkItemTable
+        v-else-if="isMonthView"
+        :items="items"
+        :today="today"
+        :editable="canEdit"
+        month-mode
+        :day-off-label-of="getDayOffLabel"
+        :reordering="reordering"
+        @edit="openEditForm"
+        @copy="openCopyForm"
+        @reorder="onReorder"
+        @delete="openDeleteConfirm"
+        @go-to-date="goToDate"
+      />
+      <WorkItemTable
+        v-else
+        :items="items"
+        :today="today"
+        :editable="canEdit"
+        :viewing-today="isViewingToday"
+        :day-off-label="dayOffLabel"
+        @edit="openEditForm"
+        :reordering="reordering"
+        @copy="openCopyForm"
+        @reorder="onReorder"
+        @delete="openDeleteConfirm"
+      />
+    </template>
 
     <Transition name="work-item-form">
       <WorkItemForm
-        v-if="formOpen && isAuthorized"
+        v-if="formOpen && canEdit"
         :item="editingItem"
         :saving="saving"
         :default-date="copySource ? today : selectedDate"
@@ -988,7 +1070,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="copy-day-dialog">
       <CopyDayDialog
-        v-if="copyDayOpen && isAuthorized"
+        v-if="copyDayOpen && canEdit"
         :source-date="selectedDate"
         :today="today"
         :count="items.length"
@@ -1001,7 +1083,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="confirm-dialog">
       <ConfirmDialog
-        v-if="copyDayReplaceTarget && isAuthorized"
+        v-if="copyDayReplaceTarget && canEdit"
         title="目標日已有紀錄"
         :message="`${formatDisplayDate(copyDayReplaceTarget.date)} 已經有 ${copyDayReplaceTarget.count} 筆紀錄，複製後會先刪除這 ${copyDayReplaceTarget.count} 筆，再寫入 ${items.length} 筆複製的紀錄。`"
         confirm-label="刪除並複製"
@@ -1014,7 +1096,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="confirm-dialog">
       <ConfirmDialog
-        v-if="deleteTarget && isAuthorized"
+        v-if="deleteTarget && canEdit"
         title="確定要刪除這筆紀錄嗎？"
         :message="`「${deleteTarget.專案名稱}」・${deleteTarget.工作目標}，${deleteTarget.工作日期}。刪除後會移到 Sheet 的『已刪除紀錄』分頁。`"
         confirm-label="刪除"
@@ -1027,7 +1109,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="options-manager">
       <OptionsManagerModal
-        v-if="optionsManagerOpen && isAuthorized && idToken"
+        v-if="optionsManagerOpen && canEdit && idToken"
         :id-token="idToken"
         @close="optionsManagerOpen = false"
         @unauthorized="onOptionsUnauthorized"
@@ -1036,7 +1118,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="day-summary">
       <DaySummaryModal
-        v-if="daySummaryOpen && isAuthorized && idToken"
+        v-if="daySummaryOpen && canEdit && idToken"
         :date="selectedDate"
         :items="items"
         :id-token="idToken"
@@ -1047,7 +1129,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="export-modal">
       <ExportModal
-        v-if="exportOpen && isAuthorized"
+        v-if="exportOpen && canEdit"
         :default-date="selectedDate"
         @close="exportOpen = false"
       />
@@ -1055,7 +1137,7 @@ const onWorkHoursUnauthorized = (): void => {
 
     <Transition name="work-hours-setting">
       <WorkHoursSettingModal
-        v-if="workHoursOpen && isAuthorized && idToken"
+        v-if="workHoursOpen && canEdit && idToken"
         :id-token="idToken"
         @close="workHoursOpen = false"
         @unauthorized="onWorkHoursUnauthorized"
@@ -1101,15 +1183,6 @@ const onWorkHoursUnauthorized = (): void => {
     word-break: keep-all;
   }
 
-  &__badge {
-    padding: 2px 10px;
-    font-size: 12px;
-    color: var(--color-black-500);
-    word-break: keep-all;
-    border: 1px solid var(--color-black-100);
-    border-radius: 999px;
-  }
-
   &__theme-btn {
     display: flex;
     align-items: center;
@@ -1142,23 +1215,34 @@ const onWorkHoursUnauthorized = (): void => {
     text-align: center;
   }
 
-  &__account,
-  &__unauthorized {
+  &__account {
     display: flex;
     gap: 8px;
     align-items: center;
     margin-left: auto;
   }
 
-  &__unauthorized {
-    font-size: 12px;
-    color: var(--color-red-600);
+  // 登入畫面、沒有檢視權限：說明文字＋按鈕，在頁首以下的空間水平、垂直置中（使用者決定）
+  &__gate {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 16px;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    text-align: center;
+  }
+
+  &__gate-text {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-black-500);
   }
 
   // Google 個人化登入按鈕是 iframe，內頁沒宣告 color-scheme（淺色）；深色模式時外層繼承 dark，
   // 兩邊不一致瀏覽器會把 iframe 背景畫成不透明白底，圓角按鈕外露出白邊，所以這裡固定 light
   &__signin {
-    margin-left: auto;
     color-scheme: light;
   }
 
@@ -1318,6 +1402,17 @@ const onWorkHoursUnauthorized = (): void => {
     padding: 48px 16px;
     color: var(--color-red-600);
     text-align: center;
+
+    // 確認權限失敗：整頁只有這個訊息，比照登入畫面垂直置中
+    &--centered {
+      flex: 1 1 auto;
+      justify-content: center;
+    }
+  }
+
+  &__error-actions {
+    display: flex;
+    gap: 8px;
   }
 
   &__error-icon {

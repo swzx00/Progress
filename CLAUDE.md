@@ -1,20 +1,20 @@
 # 專案簡介
 
-> 最後更新：2026-10-10
+> 最後更新：2026-12-07
 
 「工作進度」列管系統。取代目前手動維護的 Google Sheet 表單，改用前端頁面輸入/檢視資料，資料實際存放位置仍是 Google Sheet。
 
 - 專案類型：**純前端專案**，沒有自建後端主機。Google Apps Script Web App 扮演「後端 API」的角色，前端（Vue 3 + TS）部署在 GitHub Pages 為靜態站
-- 資料來源：[Google Sheet](https://docs.google.com/spreadsheets/d/1_1MxTiuMg9ALdr-6o77-c2qCWqYuktSFPM6lGYVg8n0/edit?gid=0#gid=0)（全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
-- GitHub repo：https://github.com/swzx00/Progress（目前為 private，上線前暫時隱藏，正式部署 GitHub Pages 時需切回 public）
-- 擁有者／唯一寫入者：swzx00@gmail.com
+- 資料來源：Google Sheet（試算表 ID 放在 Apps Script 的指令碼屬性 `SHEET_ID`，不寫進 repo；全新建立的工作用試算表，跟最初參考欄位命名的舊表是不同份；實際欄位結構以 [docs/sheet-schema.md](docs/sheet-schema.md) 為準）
+- GitHub repo：https://github.com/swzx00/Progress（public，GitHub Pages 已上線：https://swzx00.github.io/Progress/）
+- 權限：擁有者（唯一寫入者）與檢視白名單的 email 放在 Apps Script 的指令碼屬性 `OWNER_EMAIL`、`VIEWER_EMAILS`，不寫進 repo
 
 # 系統架構總覽
 
 ```
 【身份驗證】使用者 → Google 帳號登入（Google Identity Services）→ 取得 ID Token
 【寫入】前端管理頁 → Apps Script doPost（驗證 ID Token 的 email 是否為擁有者本人）→ Google Sheet
-【讀取】前端（管理頁／檢視頁皆同）→ Apps Script doGet → Google Sheet
+【讀取】前端（要登入）→ Apps Script doPost（驗證 ID Token 的 email 是擁有者或在白名單）→ Google Sheet
 【部署】GitHub Pages（public repo，純靜態）＋ Google Apps Script Web App
 ```
 
@@ -29,8 +29,8 @@
 |---|---|
 | [docs/sheet-schema.md](docs/sheet-schema.md) | Google Sheet 各分頁與欄位的完整說明、請假固定值、已刪除紀錄分頁、自動排序、選項清單分頁（含工時設定欄）、日期儲存格格式 |
 | [docs/auto-fill.md](docs/auto-fill.md) | 自動填入：本日總結每個工作日填進別人的試算表（設定、對方試算表結構、觸發器判斷順序、手動填入、部署） |
-| [docs/api.md](docs/api.md) | Apps Script `doGet`／`doPost` 各 type／action 的參數、回應與驗證、前端登入、本機 CORS proxy |
-| [docs/dev-tooling.md](docs/dev-tooling.md) | ESLint／Prettier／Stylelint、VS Code 設定、建置拆檔、npm audit、Node／npm 版本 |
+| [docs/api.md](docs/api.md) | 權限（擁有者、白名單）、Apps Script `doPost` 各 action 的參數、回應與驗證、前端登入、本機 CORS proxy |
+| [docs/dev-tooling.md](docs/dev-tooling.md) | ESLint／Prettier／Stylelint、VS Code 設定、建置拆檔、npm audit、Node／npm 版本、CI 與 Dependabot |
 | [docs/testing.md](docs/testing.md) | Vitest 測試：指令、測試檔位置、慣例、前後端一致性測試（`Code.gs` ↔ 前端） |
 | [docs/ui/theme.md](docs/ui/theme.md) | 色階選色理由、放假色、字體、深色模式 |
 | [docs/ui/date-nav.md](docs/ui/date-nav.md) | DateNav 版面與按鈕、日／月切換（月份檢視）、今天標示、日期選擇器、台灣國定假日 |
@@ -58,19 +58,21 @@
 
 完整說明見 [docs/api.md](docs/api.md)。
 
-- `doGet`（公開，不需登入）：`date=YYYY/MM/DD`（單日）、`type=options`（選項清單＋近期紀錄＋工時設定＋樣式設定）、`type=range&from&to`（匯出、月份檢視用，最多 366 天）、`type=search&q[&field]`（最多 200 筆）
-- `doPost`（要 Google ID Token，email 必須是擁有者）：`create`／`update`／`delete`／`batchCreate`（可帶 `replace`）／`reorder`／`addOption`／`renameOption`／`deleteOption`／`saveWorkHours`／`saveThemeMode`／`getAutoFillSetting`／`saveAutoFillSetting`／`autoFillNow`（自動填入，實作在 `AutoFill.gs`，另有每個工作日 16 點的時間觸發器 `runAutoFill`，見 [docs/auto-fill.md](docs/auto-fill.md)）
+- `doGet` 已停用（一律回 `UNAUTHORIZED`），讀寫都走 `doPost`、都要 Google ID Token
+- 登入就能呼叫：`whoami`（回 `canView`／`canEdit`）
+- 讀取（擁有者或白名單）：`getDay`（單日）、`getOptions`（選項清單＋近期紀錄＋工時設定＋樣式設定）、`getRange`（匯出、月份檢視用，最多 366 天）、`search`（最多 200 筆）
+- 只有擁有者：`create`／`update`／`delete`／`batchCreate`（可帶 `replace`）／`reorder`／`addOption`／`renameOption`／`deleteOption`／`saveWorkHours`／`saveThemeMode`／`getAutoFillSetting`／`saveAutoFillSetting`／`autoFillNow`（自動填入，實作在 `AutoFill.gs`，另有每個工作日 16 點的時間觸發器 `runAutoFill`，見 [docs/auto-fill.md](docs/auto-fill.md)）
 - 後端一定重複驗證前端的規則（`validateItem_`），API 網址是公開的
-- `doGet` 有讀取快取（`CacheService`，600 秒），`doPost` 寫入後換快取版本；**直接改 Sheet 要執行 `clearReadCache()` 才會馬上生效**，見 [docs/api.md](docs/api.md)
-- `doPost` 驗證登入後先拿 `LockService` 指令碼鎖，寫入一律排隊執行（列號會被同時進來的請求打亂）；日期儲存格一律用試算表時區讀（`getSheetTimeZone_`），不用 `Session.getScriptTimeZone()`
-- Apps Script Web App 網址、OAuth Client ID 可公開；Sheet ID 與 `GOOGLE_CLIENT_ID` 放在指令碼屬性；自動填入通知的 LINE token（`LINE_CHANNEL_ACCESS_TOKEN`，**是密鑰**）與 `LINE_USER_ID` 也只放指令碼屬性，不進程式碼、Sheet 或前端。部署步驟在 `Code.gs` 開頭註解
+- 讀取有快取（`CacheService`，600 秒），寫入後換快取版本；**直接改 Sheet 要執行 `clearReadCache()` 才會馬上生效**，見 [docs/api.md](docs/api.md)
+- 擁有者的 action 驗證後先拿 `LockService` 指令碼鎖，寫入一律排隊執行（讀取不加鎖）（列號會被同時進來的請求打亂）；日期儲存格一律用試算表時區讀（`getSheetTimeZone_`），不用 `Session.getScriptTimeZone()`
+- Apps Script Web App 網址、OAuth Client ID 可公開；Sheet ID、`GOOGLE_CLIENT_ID`、`OWNER_EMAIL`、`VIEWER_EMAILS` 放在指令碼屬性；自動填入通知的 LINE token（`LINE_CHANNEL_ACCESS_TOKEN`，**是密鑰**）與 `LINE_USER_ID` 也只放指令碼屬性，不進程式碼、Sheet 或前端。部署步驟在 `Code.gs` 開頭註解
 
 # 關鍵慣例（容易踩雷）
 
-- **回應一律 HTTP 200**（Apps Script 平台限制），成功／失敗只看回應有沒有 `error`，不能用 `res.ok`。要分辨錯誤類型看 `code`（目前只有 `UNAUTHORIZED`），用 `e instanceof ApiError && e.code === 'UNAUTHORIZED'`，**不比對 `error` 文字**。新增錯誤代碼時 `Code.gs`、`src/mocks/handlers.ts`、`useWorkItems.ts` 的 `ApiErrorCode` 一起改。MSW 也一律回 200
+- **回應一律 HTTP 200**（Apps Script 平台限制），成功／失敗只看回應有沒有 `error`，不能用 `res.ok`。要分辨錯誤類型看 `code`（`UNAUTHORIZED` 登入失效、`FORBIDDEN` 沒有權限），用 `e instanceof ApiError && e.code === 'UNAUTHORIZED'`，**不比對 `error` 文字**。新增錯誤代碼時 `Code.gs`、`src/mocks/handlers.ts`、`useWorkItems.ts` 的 `ApiErrorCode` 一起改。MSW 也一律回 200
 - **`doPost` 一律送 `Content-Type: text/plain;charset=utf-8`**（body 仍是 JSON），不要改成 `application/json` 或加自訂 header：跨網域會觸發 `OPTIONS` 預檢，Apps Script 不回應，正式站寫入全部被 CORS 擋。本機 MSW／dev proxy 不跨網域，測不出來，細節見 [docs/api.md](docs/api.md)
 - **日期格式**：Sheet 與 API 是 `YYYY/MM/DD`；前端內部是 `YYYY-MM-DD`（原生 `<input type="date">` 只吃這個）。兩者轉換**只在 `useWorkItems.ts`**（`toApiDate`／`fromApiDate`／`toApiItem`）。前端日期字串一律用 `src/utils/date.ts`（`toLocalDateString`／`todayString`／`parseLocalDate`／`addDays`），**不要用 `toISOString()`**（台灣凌晨會變前一天，`NDatePicker` 的時間戳會少一天），也不要用 `new Date('YYYY-MM-DD')`（當成 UTC）。例外：`export-excel.ts` 刻意用 UTC 建 Excel 日期
-- **前端登入只是體驗層**：`useGoogleAuth.ts` 的允許清單決定要不要渲染管理功能，真正把關在後端 `doPost`
+- **前端權限只是體驗層**：`canView`／`canEdit` 來自後端 `whoami`，真正把關在後端 `doPost`。沒有 `canView` 時前端不送任何讀取請求，新增讀取一律用 `useWorkItems.ts` 的 `readApi`
 - **登入憑證不存瀏覽器儲存空間**（使用者決定）：ID Token 只放記憶體，不要改存 `localStorage`／`sessionStorage`；長期記住登入靠 Google 自動登入，細節見 [docs/api.md](docs/api.md)「不自動登出」
 - **手動同步清單**（改一處要一起改）：
 
@@ -87,6 +89,7 @@
   | 自動填入設定驗證 | `src/utils/auto-fill.ts` 的 `validateAutoFillSetting`／`AUTO_FILL_*` ↔ `AutoFill.gs` 的 `validateAutoFill_`／`AUTO_FILL_*` ↔ MSW |
   | 樣式設定的值 | `src/composables/useTheme.ts` 的 `THEME_MODES` ↔ `Code.gs` 的 `THEME_MODE_VALUES` ↔ MSW |
   | 近期紀錄 | 前端 `RECENT_DAYS`／`filterRecentItems` ↔ `Code.gs` 的 `getRecentItems_` |
+  | 權限規則 | `Code.gs` 的 `getRole_`、`READ_ACTION_TYPES` ↔ MSW 的 `roleOf`、`READ_ACTIONS` ↔ `useWorkItems.ts` 的 `ReadAction` |
   | MSW 假後端 | `src/mocks/handlers.ts` 整體跟 `Code.gs` 同規則 |
   | 字體、行高 | `src/style.scss` 的 `body` ↔ `App.vue` 的 `themeOverrides.common`（`fontFamily`、`lineHeight`） |
   | 色值 hex | `tokens.scss` ↔ `App.vue` 的 Naive UI overrides ↔ `export-excel.ts` 的 ARGB |
@@ -111,7 +114,7 @@ src/
     handlers.ts            # MSW 假後端（npm run dev 預設啟用），規則跟 Code.gs 手動同步
     browser.ts
   pages/
-    HomeView.vue           # 單一路由（/），依登入狀態切換管理／檢視畫面：isAuthorized 顯示新增/編輯/刪除，否則顯示唯讀畫面
+    HomeView.vue           # 單一路由（/），依登入與權限切換：沒登入只有登入畫面、沒有 canView 顯示沒有檢視權限、只有 canView 是唯讀畫面、canEdit 顯示新增/編輯/刪除
   components/
     WorkItemTable.vue     # 表格排版（管理／檢視畫面共用，:editable 控制是否顯示操作欄，:viewing-today 控制表頭/卡片的今天樣式，month-mode 是月份檢視、search-mode 是搜尋結果）
     WorkItemSearch.vue    # 搜尋欄：輸入框＋推薦選擇下拉＋搜尋按鈕，放在 DateNav 的 search slot
@@ -130,7 +133,7 @@ src/
     AppToast.vue          # Toast（錯誤為主，另有 success 樣式），畫面上方置中，搭配 useToast.ts
     DateNav.vue           # 日／月切換（月份檢視改成 ◀ 上個月／月份選擇器／下個月 ▶／回到本月）；單日：⏮ 上一個工作日 / ◀ 上一天 / 日期選擇器 / 下一天 ▶ / 下一個工作日 ⏭ / 回到今天（今天時改顯示「今天」狀態標示），顯示星期，放假日顯示徽章，日期選擇器今天時用 :deep() 改邊框/文字色，按鈕沒用途時 disabled
   composables/
-    useGoogleAuth.ts      # 登入狀態、ID Token 管理：token 只放記憶體，重新整理靠 Google 自動登入（tryAutoLogin）、需要時才續期（refreshLogin，不在背景續期）、分頁之間用 BroadcastChannel 共用 token、開表單前 ensureFreshLogin、寫入被退回時 withLoginRetry 續期重送；signOut（使用者登出）／clearLogin（登入失效，保留自動登入）
+    useGoogleAuth.ts      # 登入狀態、權限（whoami → canView／canEdit）、ID Token 管理：token 只放記憶體，重新整理靠 Google 自動登入（tryAutoLogin）、需要時才續期（refreshLogin，不在背景續期）、分頁之間用 BroadcastChannel 共用 token、開表單前 ensureFreshLogin、寫入被退回時 withLoginRetry 續期重送；signOut（使用者登出）／clearLogin（登入失效，保留自動登入）
     useWorkItems.ts        # 讀寫 API 呼叫、狀態管理；單日／月份讀過的資料快取在記憶體（先顯示快取、背景再讀），寫入後清空，HomeView 預先讀前後一天／工作日／月（見 docs/ui/date-nav.md）
     useTaiwanHolidays.ts   # 台灣國定假日查詢
     useToast.ts            # Toast 共用狀態（模組層級），showToast(message, type = 'error')／hideToast()
@@ -179,7 +182,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 - Node `>=24.1.0`（`engine-strict`），只用 npm，不混用 yarn／pnpm
 - 拖曳排序用 `vue-draggable-plus`；匯出 Excel 用 ExcelJS（動態載入）
 - 新增大型套件時看 build 輸出大小，必要時加進 `vite.config.ts` 的 `codeSplitting.groups`
-- `npm audit` 剩下的 high（`braces`）沒有修正版，**不要跑 `npm audit fix --force`**
+- CI 跑 `npm audit --omit=dev --audit-level=high`，正式站會用到的套件有 high 以上的漏洞時 CI 失敗、也不會部署；**不要跑 `npm audit fix --force`**（會把 exceljs 等套件降版）
 - 測試用 Vitest（單元、驗證、前後端一致性、元件），改規則時對應的 spec 一起改，見 [docs/testing.md](docs/testing.md)
 - **測試檔一律放在 `tests/`**，不跟 `src/` 的正式程式碼混在一起：單元、元件測試在 `tests/unit/`，資料夾結構照 `src/`，被測檔案用 `@/` 別名 import
 
@@ -195,7 +198,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 細節見 `docs/ui/` 各檔案。
 
 - 排版：A 版商務簡潔風（白底、細邊框表格、藍色點綴）；逾期用左側紅色標線＋「逾期」標籤，只做視覺標示、不主動通知
-- 單一路由 `/`（`HomeView.vue`），依 `isAuthorized` 切換管理／唯讀畫面；以**日期**為單位檢視，可切換成以**月份**為單位（`?view=month`，見 [docs/ui/date-nav.md](docs/ui/date-nav.md)）
+- 單一路由 `/`（`HomeView.vue`），依 `canView`／`canEdit` 切換登入／沒有權限／唯讀／管理畫面；以**日期**為單位檢視，可切換成以**月份**為單位（`?view=month`，見 [docs/ui/date-nav.md](docs/ui/date-nav.md)）
 - 按鈕沒有用途時要 disabled，不能點了沒反應
 - 新增／編輯用 Drawer；設定類操作用置中 Modal（手機滿版）；刪除與破壞性動作一律先跳 `ConfirmDialog`（按鈕配置照 Apple HIG）
 - 錯誤一律用 `AppToast`；登入錯誤（`UNAUTHORIZED`）關閉表單並登出，其他錯誤保留畫面讓使用者重試
@@ -205,7 +208,7 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 ## 色彩 token
 
 - `src/styles/tokens.scss` 只有一種 token：`--color-<色系>-<階>`（例如 `--color-blue-500`），元件的文字、背景、邊框都直接挑色階，**不寫死 hex，也不定義 text／surface／border 這類用途 token**（使用者決定）
-- 色值來自公司設計系統的 primitive 色階（`D:\cheng\Documents\Project\recruitNew\recruitwebvue\assets\scss\_color.scss`，另一個專案）：`Candidate-Blue` → `blue`、`1111-Black` → `black`、`1111-Rose` → `red`、`1111-Teal`／`Green`／`Yellow`／`Orange` → 同名。不自己配色，新顏色先從這份挑；用到新色系時整組色階（`000`～`1000`）一起複製。例外：`purple` 是推算的
+- 色值來自公司設計系統的 primitive 色階（公司設計系統的色階檔：另一個專案 recruitwebvue 的 `assets/scss/_color.scss`）：`Candidate-Blue` → `blue`、`1111-Black` → `black`、`1111-Rose` → `red`、`1111-Teal`／`Green`／`Yellow`／`Orange` → 同名。不自己配色，新顏色先從這份挑；用到新色系時整組色階（`000`～`1000`）一起複製。例外：`purple` 是推算的
 - 設計系統的品牌紅 `Candidate-Red` 跟 `red` 是不同色階，真的要用時另外取名（例如 `--color-brand-red-*`）
 - 常用對照：主文字 `black-800`、次要文字 `black-500`、白底 `black-000`、淺灰底 `black-050`、細邊框 `black-100`、主色 `blue-500`、深藍文字 `blue-700`、危險色 `red-600`
 - 小字在淺底上要對比 ≥ 4.5:1（WCAG AA）
@@ -244,7 +247,11 @@ apps-script/                # Apps Script 原始碼版控（clasp 尚未設定�
 
 單人開發，用 `release` 分支定版（使用者決定，2026-10-10）：日常開發在 `dev`，要上線時從 `dev` 開 `release/x.y.z` 定版、測試，完成後合併進 `main` 自動部署。release 分支讓「準備上線」跟「繼續開發」分開：開出來之後 `dev` 可以繼續合併新功能，不會跟著這次上線。
 
-> 部署 workflow 已建立：`.github/workflows/deploy.yml`，push `main` 時自動檢查（ESLint、Stylelint、Vitest）、建置並部署到 `gh-pages` 分支，需要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`。遠端 `main`、`gh-pages` 在第一次上線時建立，步驟見專案資料夾的 `plans/2026-10-10-上線計畫表.md`。
+> **CI 與部署**（細節見 [docs/dev-tooling.md](docs/dev-tooling.md)「CI 與 Dependabot」）：
+> - `.github/workflows/ci.yml`：push 任何分支（`dependabot/**` 除外，改由 PR 觸發）、對 `dev`／`main` 開 PR 時執行 ESLint、Stylelint、Vitest、型別檢查與建置、`npm audit`（high 以上會擋）、actionlint，另有 gitleaks 掃描完整 git 歷史的密鑰。repo 是公開的：`ci.yml` 不可使用 secret，也不要用 `pull_request_target`
+> - `.github/workflows/deploy.yml`：push `main` 時同樣檢查（含 `npm audit`），再用 GitHub 官方的 Pages action（`configure-pages`／`upload-pages-artifact`／`deploy-pages`）部署，不再使用 `gh-pages` 分支。repo 的 **Settings → Pages → Source 必須設成「GitHub Actions」**，否則部署會失敗；另外要在 GitHub 的 Actions Variables 設定 `VITE_APPS_SCRIPT_URL`、`VITE_GOOGLE_CLIENT_ID`
+> - `.github/dependabot.yml`：每週五 01:00（台灣時間）開 npm 與 GitHub Actions 的更新 PR 到 `dev`，CI 通過後由人工決定是否合併
+> - 第三方 Actions（`actions/*` 以外）一律固定完整 commit SHA 並註解版本號；workflow 裡下載的工具（actionlint、gitleaks）固定版本並驗證 sha256
 
 | 分支 | 從哪裡開 | 用途 | 合併到哪裡 |
 |---|---|---|---|

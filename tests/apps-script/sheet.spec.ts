@@ -3,12 +3,20 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { addDays, todayString } from '@/utils/date';
 import type { WorkItem } from '@/types/work-item';
 
-import { DAY, OTHER_DAY, input, leaveInput } from '../backend/contract';
+import {
+  DAY,
+  OTHER_DAY,
+  STRANGER_TOKEN,
+  VIEWER_TOKEN,
+  input,
+  leaveInput,
+} from '../backend/contract';
 
 import type { CellValue, FakeSheet } from './fake-spreadsheet';
 import {
   CLIENT_ID,
   OWNER_EMAIL,
+  VIEWER_EMAIL,
   loadCodeGsBackend,
   type CodeGsBackend,
 } from './load-code-gs-backend';
@@ -24,7 +32,7 @@ beforeEach(() => {
 });
 
 const post = (body: Record<string, unknown>) => backend.doPost({ idToken: 'token', ...body });
-const get = (params: Record<string, string>) => backend.doGet(params);
+const get = (params: Record<string, string>) => backend.read(params);
 
 const create = (overrides: Partial<WorkItem> = {}): WorkItem =>
   post({ action: 'create', item: input(overrides) }).item as WorkItem;
@@ -409,22 +417,32 @@ describe('樣式設定', () => {
 describe('登入驗證（verifyIdToken_）', () => {
   const token = (payload: Record<string, unknown>): string =>
     JSON.stringify({ email: OWNER_EMAIL, email_verified: 'true', aud: CLIENT_ID, ...payload });
+  const UNAUTHORIZED = { error: '未登入或登入已失效', code: 'UNAUTHORIZED' };
 
   it.each([
-    ['別人的 email', token({ email: 'someone@gmail.com' })],
     ['email 沒驗證', token({ email_verified: 'false' })],
     ['別的 Client ID 發的', token({ aud: 'other-client' })],
     ['tokeninfo 驗證失敗', 'not-a-token'],
   ])('%s：UNAUTHORIZED，不寫入', (_, idToken) => {
     const data = backend.doPost({ idToken, action: 'create', item: input() });
-    expect(data).toEqual({ error: '未登入或無權限', code: 'UNAUTHORIZED' });
+    expect(data).toEqual(UNAUTHORIZED);
+    expect(backend.spreadsheet.getSheets()).toHaveLength(0);
+  });
+
+  it('別人的 email（token 有效、不是擁有者）：FORBIDDEN，不寫入', () => {
+    const data = backend.doPost({
+      idToken: token({ email: 'someone@gmail.com' }),
+      action: 'create',
+      item: input(),
+    });
+    expect(data).toEqual({ error: '這個帳號沒有權限', code: 'FORBIDDEN' });
     expect(backend.spreadsheet.getSheets()).toHaveLength(0);
   });
 
   it('沒設定指令碼屬性 GOOGLE_CLIENT_ID：一律 UNAUTHORIZED', () => {
     backend = loadCodeGsBackend({ GOOGLE_CLIENT_ID: '' });
     const data = backend.doPost({ idToken: 'token', action: 'create', item: input() });
-    expect(data).toEqual({ error: '未登入或無權限', code: 'UNAUTHORIZED' });
+    expect(data).toEqual(UNAUTHORIZED);
     expect(backend.spreadsheet.getSheets()).toHaveLength(0);
   });
 
@@ -435,6 +453,83 @@ describe('登入驗證（verifyIdToken_）', () => {
       item: input(),
     });
     expect(data.error).toBeUndefined();
+  });
+
+  it('驗證過的 token 快取到過期為止，同一個 token 不會再打 tokeninfo', () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const idToken = token({ exp: String(exp) });
+    backend.doPost({ idToken, action: 'whoami' });
+    backend.doPost({ idToken, action: 'whoami' });
+    expect(backend.tokenInfoCalls()).toBe(1);
+    const entry = [...backend.cache.entries()].find(([key]) => key.startsWith('token:'))!;
+    expect(entry[1].value).toBe(OWNER_EMAIL);
+    expect(entry[1].seconds).toBeGreaterThan(3590);
+    expect(entry[1].seconds).toBeLessThanOrEqual(3600);
+    // 鍵名是雜湊，不含 token 本身
+    expect(entry[0]).not.toContain(idToken);
+  });
+
+  it('沒有 exp、已經過期、驗證失敗的 token 都不快取', () => {
+    backend.doPost({ idToken: token({}), action: 'whoami' });
+    backend.doPost({
+      idToken: token({ exp: String(Math.floor(Date.now() / 1000) - 10) }),
+      action: 'whoami',
+    });
+    backend.doPost({
+      idToken: token({ aud: 'other-client', exp: '9999999999' }),
+      action: 'whoami',
+    });
+    expect([...backend.cache.keys()].filter((key) => key.startsWith('token:'))).toEqual([]);
+  });
+});
+
+describe('權限（getRole_）', () => {
+  it('VIEWER_EMAILS 每次都重新讀：移除後下一次讀取就被擋', () => {
+    const read = () => backend.read({ date: DAY }, VIEWER_TOKEN);
+    expect(read().error).toBeUndefined();
+    backend.properties.VIEWER_EMAILS = 'other@example.com';
+    expect(read().code).toBe('FORBIDDEN');
+  });
+
+  it('白名單：逗號隔開、忽略空白與大小寫', () => {
+    backend.properties.VIEWER_EMAILS = ' a@example.com , VIEWER@Example.com ,';
+    expect(backend.doPost({ idToken: VIEWER_TOKEN, action: 'whoami' })).toEqual({
+      email: VIEWER_EMAIL,
+      canView: true,
+      canEdit: false,
+    });
+  });
+
+  it('OWNER_EMAIL 忽略大小寫；沒設定時沒有人能讀寫', () => {
+    backend.properties.OWNER_EMAIL = ' Owner@Example.com ';
+    expect(backend.doPost({ idToken: 'token', action: 'whoami' })).toMatchObject({ canEdit: true });
+    backend.properties.OWNER_EMAIL = '';
+    backend.properties.VIEWER_EMAILS = '';
+    expect(backend.doPost({ idToken: 'token', action: 'whoami' })).toMatchObject({
+      canView: false,
+      canEdit: false,
+    });
+    expect(backend.read({ type: 'options' }).code).toBe('FORBIDDEN');
+    expect(backend.doPost({ idToken: 'token', action: 'create', item: input() }).code).toBe(
+      'FORBIDDEN',
+    );
+  });
+
+  it('讀取不拿鎖、寫入才拿鎖', () => {
+    backend.read({ type: 'options' });
+    backend.read({ date: DAY }, VIEWER_TOKEN);
+    expect(backend.lockCalls).toEqual([]);
+    create();
+    expect(backend.lockCalls).toEqual(['lock', 'release']);
+  });
+
+  it('不在白名單的人讀不到快取裡的資料', () => {
+    create({ 工作目標: 'A' });
+    backend.read({ date: DAY });
+    expect(backend.read({ date: DAY }, STRANGER_TOKEN)).toEqual({
+      error: '這個帳號沒有權限',
+      code: 'FORBIDDEN',
+    });
   });
 });
 

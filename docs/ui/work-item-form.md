@@ -4,7 +4,7 @@
 
 - **表單（`WorkItemForm.vue`）的項次欄**：跟「工作日期」放在同一行（項次是右側窄欄），只負責顯示。**刻意不用 `<input>`**，改用外觀模仿停用輸入框的 `<div class="work-item-form__readonly">`（灰底灰框），不是表單控制項，使用者無從輸入（使用者決定）；沒有值時顯示淡灰色的「項次」當 placeholder。就算用開發者工具改了畫面上的數字也影響不到 Sheet：送出的資料不含項次，後端也會忽略前端送來的值
   - 編輯且工作日期沒改：顯示這筆紀錄目前的項次
-  - 新增，或編輯時把工作日期改到別天：顯示那天的預計項次（`fetchDaySummary`，同一次查詢也算出當天其他紀錄的工時合計，沿用 `doGet` 的 `date` 查詢自己算，不另開 API、不影響表格的 `items`）；查詢中或失敗時留空（顯示 placeholder），不擋存檔。連續改日期只採用最後一次查詢的結果
+  - 新增，或編輯時把工作日期改到別天：顯示那天的預計項次（`fetchDaySummary`，同一次查詢也算出當天其他紀錄的工時合計，沿用 `getDay` 查詢自己算，不另開 API、不影響表格的 `items`）；查詢中或失敗時留空（顯示 placeholder），不擋存檔。連續改日期只採用最後一次查詢的結果
   - 預計項次只是參考值，實際項次由後端寫入當下決定（中間若有其他新增，號碼可能較大）
 - 表單欄位順序：工作日期／項次 → 交辦單位／交辦人員 → 專案名稱 → 專案 Repo → 工作目標 → 處理內容 → 今日工時 → （工作時段，有工時設定才有）→ 完成度 → 預計期限 → 狀態；請假是 工作日期／項次 → 假別 → 請假時數 → （請假時段）→ 備註
 - **表單欄位規格**（使用者定案；規則數值以 `shared/validation-schema.json` 為準）：
@@ -26,7 +26,7 @@
   - **選項清單載入中／失敗**（使用者決定）：交辦單位、交辦人員、專案名稱、專案 Repo 的選項是打開表單時才讀（`useOptions` 的 `fetchOptions`），真後端慢的時候清單會是空的。這四個 `NSelect` 在載入中時設 `loading`（欄位右側轉圈），打開下拉時 `empty` slot 放 `OptionsDropdownState`：轉圈（`AppLoading`）＋下方「選項載入中」；讀取失敗時顯示「選項清單載入失敗」＋「重新載入」（再呼叫一次 `fetchOptions`）。只在載入中或失敗時才放這個 slot，載入完成後沒有符合的選項時維持 Naive UI 原本的空狀態；可輸入新值（`tag`）的功能載入中照常可用
   - **表單的推薦與預填**（使用者決定，規則集中在 `src/utils/recent-history.ts`）
     - **資料來源：近期紀錄 `recentItems`**
-      - 後端 `getRecentItems_` 撈近 `RECENT_DAYS`（30）天的紀錄：工作日期 ≥ 今天往前 30 天（同樣只先讀工作日期欄），排除請假與已刪除。只回傳推薦／預填用得到的欄位（id、工作日期、項次、交辦單位、交辦人員、專案名稱、專案 Repo、工作目標、預計期限、完成度、狀態），跟著 `doGet type=options` 一起回傳，不多打 API
+      - 後端 `getRecentItems_` 撈近 `RECENT_DAYS`（30）天的紀錄：工作日期 ≥ 今天往前 30 天（同樣只先讀工作日期欄），排除請假與已刪除。只回傳推薦／預填用得到的欄位（id、工作日期、項次、交辦單位、交辦人員、專案名稱、專案 Repo、工作目標、預計期限、完成度、狀態），跟著 `getOptions` 一起回傳，不多打 API
       - 後端只負責撈資料，「最近一筆」怎麼找、怎麼推薦都在前端；天數與排除請假的規則前端 `RECENT_DAYS`／`filterRecentItems` 跟 `Code.gs` 要一致（手動同步），MSW 用 `filterRecentItems`
       - 前端 `useOptions` 的 `recentItems` 保存（工作日期、預計期限轉成 `YYYY-MM-DD`），跟選項清單一樣一個工作階段只讀一次
       - 存檔成功後 `HomeView` 呼叫 `rememberItems` 補上剛存的紀錄（`upsertRecentItems`）：編輯帶 id、取代原本那筆；新增、複製本日沒有 id，直接加入；請假略過。所以不用重新整理就能推薦／預填剛存的內容
@@ -61,7 +61,7 @@
   - textarea 另外設了 `maxlength`，打字時就擋在上限，不用等送出
   - **textarea 高度自適應**（使用者決定）：工作目標、處理內容（含請假備註）用 `src/directives/auto-resize.ts` 的 `v-auto-resize`，高度跟著內容長高、縮回，最小維持 `rows="2"`，沒有上限（Drawer 本身會捲動），因此拿掉手動拉高（`resize: none`）。輸入、帶入資料（元件重新渲染）、寬度改變（`ResizeObserver`，只在寬度變時重算）都會重新計算
 - **儲存失敗的處理**（`HomeView.vue` 的 `onSave`／`handleSaveError`）：不在頁面上顯示錯誤文字，一律用 `AppToast` 顯示錯誤訊息
-  - 登入錯誤（前端沒有 `idToken`，或後端回 `code: 'UNAUTHORIZED'`，例如 token 過期）：關閉 `WorkItemForm` Drawer 並執行 `signOut()`，畫面回到唯讀模式並顯示登入按鈕
+  - 登入錯誤（前端沒有 `idToken`，或後端回 `code: 'UNAUTHORIZED'`，例如 token 過期）：關閉 `WorkItemForm` Drawer 並執行 `clearLogin()`，畫面回到登入畫面
   - 其他錯誤（欄位驗證失敗、找不到紀錄、網路錯誤等）：Drawer **維持開啟**、保留已填內容，維持登入狀態，讓使用者修正或等網路恢復後直接重送（使用者決定）
   - Toast 規格：畫面上方置中（不擋手機底部操作區），一次只顯示一則、新的取代舊的，4 秒自動消失，有關閉按鈕；`z-index: 200` 疊在 Drawer／Modal（`100`）之上；外層 `aria-live` 區域常駐、內容用 `role="alert"`（success 用 `role="status"`），螢幕閱讀器才唸得出來。`showToast(message, type)` 的 `type` 預設 `error`（紅色）；`success`（綠色 `green-800` 文字、`green-000` 底、`green-200` 框，圖示 ✓）用在「複製本日」完成、本日總結「複製」成功、匯出 Excel 完成、工時設定儲存／清除成功（使用者決定保留）。手刻元件，不用 Naive UI 的 message（照「UI 元件庫」原則，只有自己刻成本高的元件才用 Naive UI）
   - 刪除工作紀錄失敗（`HomeView` 的 `confirmDelete`）比照儲存：用 Toast 顯示錯誤；登入錯誤關閉確認對話框並登出，其他錯誤確認對話框維持開啟，可以直接重試或取消。選項清單管理的錯誤也用 Toast（見 [dialogs.md](dialogs.md) 的「選項清單管理」）

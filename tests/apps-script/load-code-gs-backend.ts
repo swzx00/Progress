@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
+
+import { OWNER_TOKEN, STRANGER_TOKEN, VIEWER_TOKEN, readBody } from '../backend/contract';
 
 import { FakeSpreadsheet } from './fake-spreadsheet';
 
@@ -13,12 +16,21 @@ const readScript = (name: string): string =>
   readFileSync(fileURLToPath(new URL(`../../apps-script/${name}`, import.meta.url)), 'utf-8');
 const SOURCE = readScript('Code.gs');
 
-export const OWNER_EMAIL = 'swzx00@gmail.com';
+export const OWNER_EMAIL = 'owner@example.com';
+export const VIEWER_EMAIL = 'viewer@example.com';
+export const STRANGER_EMAIL = 'stranger@example.com';
 export const CLIENT_ID = 'test-client-id';
 
-/** tokeninfo 的假回應：idToken 是 JSON 字串時直接當成 payload，'token' 是擁有者本人 */
+const TOKEN_EMAILS: Record<string, string> = {
+  [OWNER_TOKEN]: OWNER_EMAIL,
+  [VIEWER_TOKEN]: VIEWER_EMAIL,
+  [STRANGER_TOKEN]: STRANGER_EMAIL,
+};
+
+/** tokeninfo 的假回應：上面三個假 token 對應各自的帳號，idToken 是 JSON 字串時直接當成 payload */
 const tokenPayload = (idToken: string): Record<string, unknown> | null => {
-  if (idToken === 'token') return { email: OWNER_EMAIL, email_verified: 'true', aud: CLIENT_ID };
+  const email = TOKEN_EMAILS[idToken];
+  if (email) return { email, email_verified: 'true', aud: CLIENT_ID };
   try {
     return JSON.parse(idToken) as Record<string, unknown>;
   } catch {
@@ -47,8 +59,15 @@ const formatDate = (date: Date, tz: string, format: string): string => {
 
 export interface CodeGsBackend {
   spreadsheet: FakeSpreadsheet;
+  /** 已停用的 doGet（一律回登入錯誤） */
   doGet: (params: Record<string, string>) => Record<string, unknown>;
   doPost: (body: Record<string, unknown>) => Record<string, unknown>;
+  /** 用擁有者的 token 打讀取 action（參數同 readBody），idToken 可以換成別人的 */
+  read: (params: Record<string, string>, idToken?: string) => Record<string, unknown>;
+  /** tokeninfo 被呼叫過的次數（驗證過的 token 有快取，不會每次都打） */
+  tokenInfoCalls: () => number;
+  /** 指令碼屬性（可以直接改，模擬在 Apps Script 編輯器改 VIEWER_EMAILS 等） */
+  properties: Record<string, string>;
   /** Code.gs 的全域（常數、函式，例如一次性整理函式 compactOptionsSheet） */
   global: Record<string, unknown>;
   /** 其他試算表（SpreadsheetApp.openById 用 ID 找），例如 LegacyImport.gs 讀的舊表 */
@@ -103,9 +122,12 @@ export const loadCodeGsBackend = (
   const props: Record<string, string> = {
     SHEET_ID: 'sheet-id',
     GOOGLE_CLIENT_ID: CLIENT_ID,
+    OWNER_EMAIL,
+    VIEWER_EMAILS: VIEWER_EMAIL,
     ...properties,
   };
   let uuid = 0;
+  let tokenInfoCount = 0;
   const context = createContext({});
   // 試算表裡的日期要用 Code.gs 那個環境的 Date 建立，Code.gs 的 instanceof Date 才認得
   const VmDate = runInContext('Date', context) as DateConstructor;
@@ -136,6 +158,15 @@ export const loadCodeGsBackend = (
     Utilities: {
       getUuid: () => `uuid-${++uuid}`,
       formatDate,
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      Charset: { UTF_8: 'UTF_8' },
+      // Apps Script 回傳的是有號 byte（-128～127）陣列
+      computeDigest: (_algorithm: string, value: string) =>
+        [...createHash('sha256').update(value, 'utf8').digest()].map((b) =>
+          b > 127 ? b - 256 : b,
+        ),
+      base64EncodeWebSafe: (bytes: number[]) =>
+        Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('base64url'),
     },
     Session: { getScriptTimeZone: () => 'America/New_York' },
     // lockCalls 記錄拿鎖、放鎖，確認 doPost 有加鎖
@@ -175,6 +206,7 @@ export const loadCodeGsBackend = (
             getContentText: () => (typeof data === 'number' ? '' : JSON.stringify(data)),
           };
         }
+        tokenInfoCount++;
         const idToken = decodeURIComponent(new URL(url).searchParams.get('id_token') ?? '');
         const payload = tokenPayload(idToken);
         return {
@@ -239,6 +271,12 @@ export const loadCodeGsBackend = (
   const global = context as unknown as Record<string, unknown>;
   const parse = (output: { content: string }): Record<string, unknown> =>
     JSON.parse(output.content) as Record<string, unknown>;
+  const doPost = (body: Record<string, unknown>): Record<string, unknown> =>
+    parse(
+      (global.doPost as (e: unknown) => { content: string })({
+        postData: { contents: JSON.stringify(body) },
+      }),
+    );
 
   return {
     spreadsheet,
@@ -254,11 +292,9 @@ export const loadCodeGsBackend = (
     triggers,
     doGet: (params) =>
       parse((global.doGet as (e: unknown) => { content: string })({ parameter: params })),
-    doPost: (body) =>
-      parse(
-        (global.doPost as (e: unknown) => { content: string })({
-          postData: { contents: JSON.stringify(body) },
-        }),
-      ),
+    doPost,
+    read: (params, idToken = OWNER_TOKEN) => doPost({ idToken, ...readBody(params) }),
+    tokenInfoCalls: () => tokenInfoCount,
+    properties: props,
   };
 };

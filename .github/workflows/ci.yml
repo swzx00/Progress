@@ -1,0 +1,164 @@
+name: CI
+
+# push 任何分支、對 dev／main 開 PR 時自動檢查：ESLint、Stylelint、單元測試、型別檢查與建置、
+# 套件漏洞（npm audit）、workflow 語法（actionlint），以及程式碼與 git 歷史中的密鑰（gitleaks）。
+# 本 repo 是公開的：不使用任何 secret，也不使用 pull_request_target。
+
+on:
+  push:
+    branches-ignore:
+      - 'dependabot/**' # Dependabot 的分支由 pull_request 觸發，避免重複執行
+  pull_request:
+    branches:
+      - dev
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 下載的工具固定版本，並以官方 release 的 checksums 驗證 sha256
+  ACTIONLINT_VERSION: 1.7.12
+  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        id: install
+        run: npm ci
+
+      # 以下各項互不依賴：前一項失敗時仍繼續執行，最後一次列出全部結果
+      # 只檢查不修正（npm run lint / lint:style 帶 --fix，CI 上不適用）
+      - name: ESLint
+        id: eslint
+        if: always() && steps.install.outcome == 'success'
+        run: npx eslint .
+
+      - name: Stylelint
+        id: stylelint
+        if: always() && steps.install.outcome == 'success'
+        run: npx stylelint "src/**/*.{css,scss,vue}"
+
+      - name: Test
+        id: test
+        if: always() && steps.install.outcome == 'success'
+        run: npm run test:run
+
+      # VITE_* 給假值即可：只確認型別檢查與建置能通過，產物不會部署（部署由 deploy.yml 負責）
+      - name: Build
+        id: build
+        if: always() && steps.install.outcome == 'success'
+        env:
+          VITE_APPS_SCRIPT_URL: https://script.google.com/macros/s/ci/exec
+          VITE_GOOGLE_CLIENT_ID: ci.apps.googleusercontent.com
+        run: npx vue-tsc -b && npx vite build --base=/Progress/
+
+      # 只看正式環境會用到的套件（--omit=dev），有 high 以上的漏洞時 CI 失敗。不可執行 npm audit fix --force
+      - name: npm audit
+        id: audit
+        if: always() && steps.install.outcome == 'success'
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: actionlint
+        id: actionlint
+        if: always()
+        run: |
+          FILE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$FILE" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${FILE}"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$FILE" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$FILE" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Summary
+        if: always()
+        env:
+          INSTALL: ${{ steps.install.outcome }}
+          ESLINT: ${{ steps.eslint.outcome }}
+          STYLELINT: ${{ steps.stylelint.outcome }}
+          TEST: ${{ steps.test.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          AUDIT: ${{ steps.audit.outcome }}
+          ACTIONLINT: ${{ steps.actionlint.outcome }}
+        run: |
+          icon() {
+            case "$1" in
+              success) echo '✅ 通過' ;;
+              failure) echo '❌ 失敗' ;;
+              skipped | '') echo '⏭️ 略過' ;;
+              *) echo "⚪ $1" ;;
+            esac
+          }
+          audit_icon() {
+            case "$1" in
+              success) echo '✅ 沒有 high 以上的漏洞' ;;
+              failure) echo '❌ 有 high 以上的漏洞（請看該步驟的輸出）' ;;
+              *) icon "$1" ;;
+            esac
+          }
+          {
+            echo '## CI 執行結果'
+            echo
+            echo '| 項目 | 結果 |'
+            echo '| ---- | ---- |'
+            echo "| 安裝（npm ci） | $(icon "$INSTALL") |"
+            echo "| ESLint | $(icon "$ESLINT") |"
+            echo "| Stylelint | $(icon "$STYLELINT") |"
+            echo "| 單元與元件測試（Vitest） | $(icon "$TEST") |"
+            echo "| 型別檢查與建置 | $(icon "$BUILD") |"
+            echo "| 套件漏洞（npm audit） | $(audit_icon "$AUDIT") |"
+            echo "| Workflow 語法（actionlint） | $(icon "$ACTIONLINT") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 掃描程式碼與完整 git 歷史中的密鑰（API key、token、私鑰等），找到就失敗
+  # 用官方 release 的固定版本並驗證 sha256，不使用第三方 Action；輸出一律遮蔽（--redact）
+  # 誤判時把 log 中的 Fingerprint 加進 .gitleaksignore（一行一個），不要關掉整條規則
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        id: gitleaks
+        run: |
+          FILE="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$FILE" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${FILE}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$FILE" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$FILE" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 .
+
+      - name: Summary
+        if: always()
+        env:
+          GITLEAKS: ${{ steps.gitleaks.outcome }}
+        run: |
+          case "$GITLEAKS" in
+            success) RESULT='✅ 沒有找到密鑰' ;;
+            failure) RESULT='❌ 找到疑似密鑰（請看 gitleaks 步驟的輸出；誤判時加進 .gitleaksignore）' ;;
+            *) RESULT='⏭️ 略過' ;;
+          esac
+          {
+            echo '## 密鑰掃描（gitleaks）'
+            echo
+            echo "結果：${RESULT}"
+          } >> "$GITHUB_STEP_SUMMARY"

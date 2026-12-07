@@ -3,11 +3,10 @@ import { ref } from 'vue';
 import type { WorkItem } from '@/types/work-item';
 import type { SearchQuery } from '@/utils/search-work-items';
 
-interface DoGetResponse {
+interface ReadItemsResponse extends DoPostResponse {
   items: WorkItem[];
-  /** 搜尋（type=search）才有：全部符合的筆數（items 最多只回傳 SEARCH_MAX_RESULTS 筆） */
+  /** 搜尋（search）才有：全部符合的筆數（items 最多只回傳 SEARCH_MAX_RESULTS 筆） */
   total?: number;
-  error?: string;
 }
 
 export interface DoPostResponse {
@@ -15,8 +14,12 @@ export interface DoPostResponse {
   code?: ApiErrorCode;
 }
 
-/** 後端錯誤代碼，目前只有登入驗證失敗會帶，其他錯誤沒有 code */
-export type ApiErrorCode = 'UNAUTHORIZED';
+/**
+ * 後端錯誤代碼（Code.gs、src/mocks/handlers.ts 一起改），其他錯誤沒有 code：
+ * - UNAUTHORIZED：沒登入或登入已失效（token 驗證失敗）
+ * - FORBIDDEN：已登入，但沒有這個動作的權限（不在白名單，或不是擁有者卻要寫入）
+ */
+export type ApiErrorCode = 'UNAUTHORIZED' | 'FORBIDDEN';
 
 /** 帶後端錯誤代碼的錯誤，呼叫端用 code 判斷錯誤類型，不要比對 message 文字 */
 export class ApiError extends Error {
@@ -84,26 +87,55 @@ const postAction = async (idToken: string, payload: object): Promise<void> => {
   await postApi(idToken, payload);
 };
 
+/** 讀取 action（Code.gs 的 READ_ACTION_TYPES），canView 就能呼叫 */
+export type ReadAction = 'getDay' | 'getRange' | 'search' | 'getOptions';
+
 /**
- * 打 doGet，回傳整個回應內容（useOptions.ts 讀選項清單也用這支）。
- * 跟 postApi 一樣看回應的 error 欄位判斷失敗，失敗直接丟錯，由呼叫端決定怎麼處理
+ * 讀取要用的登入 token，由 useGoogleAuth 注入（API 層不直接依賴登入元件，避免互相 import）：
+ * - getToken：目前可用的 token（快過期會先續期），沒登入回 null
+ * - renewToken：被後端以 UNAUTHORIZED 退回時續期，拿到新 token 回傳，失敗回 null
+ * - canPrefetch：可不可以背景預先讀（有檢視權限、token 沒過期、沒有正在續期）
  */
-export const getApi = async <T extends { error?: string }>(
-  params: Record<string, string>,
+export interface ReadTokenProvider {
+  getToken: () => Promise<string | null>;
+  renewToken: () => Promise<string | null>;
+  canPrefetch: () => boolean;
+}
+
+let tokenProvider: ReadTokenProvider | null = null;
+
+export const setReadTokenProvider = (provider: ReadTokenProvider | null): void => {
+  tokenProvider = provider;
+};
+
+const notLoggedIn = (): ApiError => new ApiError('請先登入', 'UNAUTHORIZED');
+
+/**
+ * 讀取：一律打 doPost 帶登入 token（token 不放網址，doGet 已停用）。
+ * 被以 UNAUTHORIZED 退回（例如 token 剛好過期）時續期重送一次；失敗丟帶 code 的 ApiError
+ */
+export const readApi = async <T extends DoPostResponse>(
+  action: ReadAction,
+  params: Record<string, string> = {},
 ): Promise<T> => {
-  const url = new URL(API_BASE_URL, window.location.origin);
-  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
-  const res = await fetch(url.toString());
-  const data = (await res.json()) as T;
-  if (data.error) {
-    throw new Error(data.error);
+  const token = await tokenProvider?.getToken();
+  if (!token) throw notLoggedIn();
+  try {
+    return await postApi<T>(token, { action, ...params });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'UNAUTHORIZED')) throw e;
+    const renewed = await tokenProvider?.renewToken();
+    if (!renewed) throw e;
+    return postApi<T>(renewed, { action, ...params });
   }
-  return data;
 };
 
 /** 讀取未刪除的紀錄，日期轉回 ISO */
-const requestGet = async (params: Record<string, string>): Promise<DoGetResponse> => {
-  const data = await getApi<DoGetResponse>(params);
+const requestRead = async (
+  action: ReadAction,
+  params: Record<string, string>,
+): Promise<ReadItemsResponse> => {
+  const data = await readApi<ReadItemsResponse>(action, params);
   return {
     ...data,
     items: data.items
@@ -116,19 +148,21 @@ const requestGet = async (params: Record<string, string>): Promise<DoGetResponse
   };
 };
 
-const requestItems = async (params: Record<string, string>): Promise<WorkItem[]> =>
-  (await requestGet(params)).items;
+const requestItems = async (
+  action: ReadAction,
+  params: Record<string, string>,
+): Promise<WorkItem[]> => (await requestRead(action, params)).items;
 
 /** 讀取某一天未刪除的紀錄 */
 const requestItemsByDate = (date: string): Promise<WorkItem[]> =>
-  requestItems({ date: toApiDate(date) });
+  requestItems('getDay', { date: toApiDate(date) });
 
 /**
  * 讀取 from～to（YYYY-MM-DD，含頭尾）未刪除的紀錄（含請假），「匯出 Excel」用，
  * 不會動到 useWorkItems() 的 items 狀態。後端限制跨度最多 366 天，超過會回錯誤
  */
 export const fetchByRange = (from: string, to: string): Promise<WorkItem[]> =>
-  requestItems({ type: 'range', from: toApiDate(from), to: toApiDate(to) });
+  requestItems('getRange', { from: toApiDate(from), to: toApiDate(to) });
 
 export interface SearchResult {
   /** 符合的紀錄（工作日期新的在前、同一天照項次），最多 SEARCH_MAX_RESULTS 筆 */
@@ -138,12 +172,11 @@ export interface SearchResult {
 }
 
 /**
- * 搜尋欄：到後端查全部資料（doGet type=search，比對規則見 utils/search-work-items.ts），
+ * 搜尋欄：到後端查全部資料（search，比對規則見 utils/search-work-items.ts），
  * 不會動到 useWorkItems() 的 items 狀態。field 有值時只搜那個欄位（點推薦）
  */
 export const searchItems = async (query: SearchQuery): Promise<SearchResult> => {
-  const data = await requestGet({
-    type: 'search',
+  const data = await requestRead('search', {
     q: query.keyword.trim(),
     ...(query.field && { field: query.field }),
   });
@@ -220,24 +253,27 @@ const requestCached = (key: string, request: () => Promise<WorkItem[]>): Promise
   return promise;
 };
 
-/** 清空快取（寫入後呼叫） */
+/** 清空快取（寫入後、換帳號或登出時呼叫） */
 export const clearItemsCache = (): void => {
   cacheGeneration += 1;
   itemsCache.clear();
   inflight.clear();
 };
 
-/** 背景預先讀某一天（已經有快取或正在讀就略過，失敗不處理：真的切過去時會再讀一次） */
+/**
+ * 背景預先讀某一天（已經有快取或正在讀就略過，失敗不處理：真的切過去時會再讀一次）。
+ * 沒有檢視權限、token 過期或正在續期時不預讀（不在背景觸發續期）
+ */
 export const prefetchByDate = (date: string): void => {
   const key = dateCacheKey(date);
-  if (itemsCache.has(key) || inflight.has(key)) return;
+  if (!tokenProvider?.canPrefetch() || itemsCache.has(key) || inflight.has(key)) return;
   requestCached(key, () => requestItemsByDate(date)).catch(() => undefined);
 };
 
 /** 背景預先讀 from～to（月份檢視的前後一個月） */
 export const prefetchRange = (from: string, to: string): void => {
   const key = rangeCacheKey(from, to);
-  if (itemsCache.has(key) || inflight.has(key)) return;
+  if (!tokenProvider?.canPrefetch() || itemsCache.has(key) || inflight.has(key)) return;
   requestCached(key, () => fetchByRange(from, to)).catch(() => undefined);
 };
 
@@ -254,6 +290,8 @@ export function useWorkItems() {
   const items = ref<WorkItem[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
+  /** 讀取失敗的錯誤代碼（UNAUTHORIZED／FORBIDDEN），畫面依代碼處理登入失效、權限被移除 */
+  const errorCode = ref<ApiErrorCode | null>(null);
   /** 連續切換日期（或日／月檢視）時只採用最後一次的結果，避免晚回來的舊資料蓋掉目前的畫面 */
   let latestFetch = 0;
 
@@ -265,6 +303,7 @@ export function useWorkItems() {
     const seq = ++latestFetch;
     const cached = itemsCache.get(key);
     error.value = null;
+    errorCode.value = null;
     if (cached) {
       items.value = cached;
       loading.value = false;
@@ -278,6 +317,7 @@ export function useWorkItems() {
     } catch (e) {
       if (seq !== latestFetch || cached) return;
       error.value = e instanceof Error ? e.message : '讀取資料時發生未知錯誤';
+      errorCode.value = e instanceof ApiError ? (e.code ?? null) : null;
       items.value = [];
     } finally {
       if (seq === latestFetch) loading.value = false;
@@ -326,6 +366,7 @@ export function useWorkItems() {
     items,
     loading,
     error,
+    errorCode,
     fetchByDate,
     fetchRange,
     createItem,
