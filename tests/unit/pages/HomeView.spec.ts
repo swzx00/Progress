@@ -427,6 +427,19 @@ describe('登入與權限', () => {
     expect(mocks.fetchOptions).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['擁有者', { loggedIn: true, canView: true, canEdit: true }, false],
+    ['白名單的人', { loggedIn: true, canView: true, canEdit: false }, true],
+    ['沒有檢視權限的人', { loggedIn: true, canView: false, canEdit: false }, false],
+    ['沒登入', { loggedIn: false, canView: false, canEdit: false }, false],
+  ])('「唯讀模式」標籤：%s', async (_, role, shown) => {
+    if (!role.loggedIn) signedOut();
+    mocks.canView.value = role.canView;
+    mocks.canEdit.value = role.canEdit;
+    const wrapper = await mountView();
+    expect(wrapper.text().includes('唯讀模式')).toBe(shown);
+  });
+
   it('拿到檢視權限後才讀資料、執行網址帶的搜尋', async () => {
     mocks.canView.value = false;
     mocks.canEdit.value = false;
