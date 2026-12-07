@@ -1,0 +1,42 @@
+name: CodeQL
+
+# 程式碼資安掃描（JavaScript／TypeScript）。本 repo 是公開的，CodeQL 免費，結果在 GitHub 的 Security 頁籤。
+# 公開 repo：不使用任何 secret。私有 repo 才需要略過（付費功能），這裡不需要。
+
+on:
+  push:
+    branches:
+      - dev
+      - main
+  pull_request:
+    branches:
+      - dev
+      - main
+  schedule:
+    - cron: '0 17 * * 4' # 每週五 01:00（Asia/Taipei）＝ UTC 週四 17:00
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:javascript-typescript

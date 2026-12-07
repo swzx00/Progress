@@ -31,8 +31,11 @@
 - **`.github/workflows/ci.yml`**：push 任何分支（`dependabot/**` 除外）與對 `dev`／`main` 開 PR 時執行；同一個分支連續 push 時，新的會取消還沒跑完的舊的（`concurrency`）。`permissions: contents: read`，不使用 secret、不使用 `pull_request_target`
   - `check` job：`npm ci` 後依序跑 ESLint、Stylelint、`npm run test:run`、`vue-tsc -b` 與 `vite build --base=/Progress/`（`VITE_*` 給假值）、`npm audit --omit=dev --audit-level=high`、actionlint。各步驟用 `if: always()` 互不依賴，最後在 Summary 列出全部結果
   - `secrets` job：gitleaks 掃描程式碼與完整 git 歷史（`fetch-depth: 0`、`--redact`）。誤判時把 log 中的 Fingerprint 加進 `.gitleaksignore`，不要關掉整條規則
+  - `e2e` job：`npx playwright install --with-deps chromium` 後跑 `npm run test:e2e`（mobile／tablet／desktop 三個 Chromium 專案，同本機；Safari／WebKit 的 `npm run test:e2e:safari` 不在 CI 跑）。用 MSW 假後端、不連外、不用 secret；失敗才上傳 `playwright-report/`、`test-results/` 當 artifact（保留 7 天）
   - actionlint、gitleaks 從官方 release 下載固定版本，並用 release 的 checksums 驗證 sha256；升級版本時兩個值一起改
   - Prettier 檢查尚未加入（`src/pages/HomeView.vue` 目前沒通過 `prettier --check`）
+- **`.github/workflows/codeql.yml`**：CodeQL 程式碼資安掃描（`javascript-typescript`、`build-mode: none`）。push／PR 到 `dev`／`main`，以及每週五 01:00（Asia/Taipei，`cron: '0 17 * * 4'`）排程；結果在 GitHub 的 Security 頁籤。`github/codeql-action` 固定完整 commit SHA。公開 repo 免費，不用 secret（私有 repo 需付費的 Code Security，那種情況才要加 `if: visibility == 'public'` 略過；本 repo 公開，不需要）
 - **`.github/workflows/deploy.yml`**：push `main` 或手動執行。`build` job 做跟 CI 相同的檢查（含 `npm audit`），用正式的 `VITE_*`（Actions Variables）建置後上傳 Pages artifact；`deploy` job 用 `actions/deploy-pages` 部署（只有這個 job 有 `pages: write`、`id-token: write`）。`smoke` job 在部署後跑冒煙測試（`npm run test:smoke`，見 [testing.md](testing.md)），失敗時 workflow 變紅，但新版已經上線，要人工判斷是否回滾。Settings → Pages → Source 要設成「GitHub Actions」
+  - **smoke 失敗推 LINE**（選配）：`smoke` job 失敗時用 LINE Messaging API 推一則通知（重用後端那組 token）。需在 repo 的 **Settings → Secrets and variables → Actions → Secrets** 設 `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`；沒設時該步驟略過、不影響部署（GitHub 本來就會寄失敗信）。放在 `deploy.yml`（只在 push `main`／手動觸發、不吃 fork PR）而非 `ci.yml`，所以用 secret 不會被 fork PR 取得，不違反「`ci.yml` 不使用 secret」。token 只透過 env 傳入、不寫進 log
 - **`.github/dependabot.yml`**：npm 與 GitHub Actions 每週五 01:00（Asia/Taipei）檢查，PR 開到 `dev`。npm 的 minor／patch 合併成一個 PR（最多同時 5 個 PR），Actions 全部合併成一個 PR。`typescript`（跟著 vue-tsc 支援的範圍）、`@types/node`（跟著 Node 24）的主版本不自動升級
 - **Actions 版本**：`actions/*` 用主版號標籤（例如 `actions/checkout@v7`），第三方 Actions 一律固定完整 commit SHA 並註解版本號
