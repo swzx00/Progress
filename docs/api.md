@@ -50,7 +50,7 @@
 - e2e 的假 GIS（`e2e/fixtures.ts`）：`prompt()` 有 `window.__e2eIdToken` 就交給 `initialize` 的 callback，模擬自動登入
 
 **doPost(e)**
-- body 帶入 Google ID Token，後端呼叫 `https://oauth2.googleapis.com/tokeninfo` 驗證有效性（`verifyIdToken_`）：`aud` 要等於指令碼屬性 `GOOGLE_CLIENT_ID`（沒設這個屬性一律拒絕）、email 已驗證，不符合回 `UNAUTHORIZED`；再依上面的「權限」判斷，讀取 action 在這裡直接處理，以下的 action 都要 `canEdit`
+- body 帶入 Google ID Token，後端先擋明顯假的（`isPlausibleToken_`：不是 JWT 格式、太長、過期、`aud` 或 `iss` 不對），不去問 Google，避免有人亂送假 token 把 `UrlFetchApp` 的每日額度用完；通過的再呼叫 `https://oauth2.googleapis.com/tokeninfo` 驗證有效性（`verifyIdToken_`，簽章只靠這裡確認）：`aud` 要等於指令碼屬性 `GOOGLE_CLIENT_ID`（沒設這個屬性一律拒絕）、email 已驗證，不符合回 `UNAUTHORIZED`；再依上面的「權限」判斷，讀取 action 在這裡直接處理，以下的 action 都要 `canEdit`
 - 驗證通過後先拿 `LockService` 的指令碼鎖再執行（`handleAction_`），所有寫入排隊一個一個做：各動作都是「先找列號 → 再寫入 → 最後整張排序」，兩個請求同時進來時列號會被另一個請求打亂、寫到別筆紀錄上。等超過 `LOCK_WAIT_MS`（30 秒）拿不到鎖就回「目前有其他資料正在寫入，請稍後再試」，不動 Sheet。讀取不加鎖
 - 依 `action` 分派：
   - `create`：工作紀錄分頁不存在時建立，產生 UUID 當 ID，項次用 `getNextDailyIndex_` 依工作日期計算（**每天**從 1 開始，見 [sheet-schema.md](sheet-schema.md) 的「項次」），寫入新列；若帶了新的交辦單位/交辦人員/專案名稱/專案Repo，同步寫回「選項清單」分頁

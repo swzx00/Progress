@@ -463,10 +463,42 @@ function tokenCacheKey_(idToken) {
   return TOKEN_CACHE_PREFIX + Utilities.base64EncodeWebSafe(digest);
 }
 
+// Google ID Token 的長度上限（實際約 1200 字）與發行者
+var TOKEN_MAX_LENGTH = 4096;
+var TOKEN_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
+
+/**
+ * 先擋明顯不是自己的 token（格式不對、過期、別的網站的），不用去問 Google：UrlFetchApp 每天有次數上限，
+ * 網址是公開的，有人亂送假 token 會把額度用完，連登入、LINE 通知一起壞掉。
+ * 只是過濾，內容誰都能偽造；真假（簽章）一律由 verifyIdToken_ 打 tokeninfo 確認
+ */
+function isPlausibleToken_(idToken, clientId) {
+  if (idToken.length > TOKEN_MAX_LENGTH) return false;
+  var match = /^[\w-]+\.([\w-]+)\.[\w-]+$/.exec(idToken);
+  if (!match) return false;
+  try {
+    // JWT 的 base64url 沒有補 =，補到 4 的倍數再解
+    var base64 = match[1] + '==='.slice((match[1].length + 3) % 4);
+    var json = Utilities.newBlob(Utilities.base64DecodeWebSafe(base64)).getDataAsString();
+    var claims = JSON.parse(json);
+    return (
+      claims.aud === clientId &&
+      TOKEN_ISSUERS.indexOf(claims.iss) !== -1 &&
+      Number(claims.exp) * 1000 > Date.now()
+    );
+  } catch (err) {
+    return false;
+  }
+}
+
 // 驗證 Google ID Token，回傳 email（已轉小寫），驗證失敗回傳 null。只確認「是誰」，權限由 getRole_ 判斷：
 // token 有效、aud 是自己的 Client ID、email 已驗證。快取服務出錯時照常打 tokeninfo
 function verifyIdToken_(idToken) {
   if (!idToken || typeof idToken !== 'string') return null;
+  var clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給同一個帳號的 token 也會通過
+  if (!clientId || !isPlausibleToken_(idToken, clientId)) return null;
+
   var cache = null;
   var key = null;
   try {
@@ -485,9 +517,7 @@ function verifyIdToken_(idToken) {
   if (res.getResponseCode() !== 200) return null;
 
   var payload = JSON.parse(res.getContentText());
-  var clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
-  // 沒設定 GOOGLE_CLIENT_ID 一律拒絕：不檢查 aud 的話，別的網站發給同一個帳號的 token 也會通過
-  if (!clientId || payload.aud !== clientId) return null;
+  if (payload.aud !== clientId) return null;
   if (payload.email_verified !== 'true' && payload.email_verified !== true) return null;
   var email = normalizeEmail_(payload.email);
   if (!email) return null;

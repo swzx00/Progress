@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DAY, OWNER_TOKEN, STRANGER_TOKEN, VIEWER_TOKEN } from '../backend/contract';
 
-import { OWNER_EMAIL, VIEWER_EMAIL } from './load-code-gs-backend';
+import { OWNER_EMAIL, VIEWER_EMAIL, fakeJwt } from './load-code-gs-backend';
 import {
   DELETED_TEXT,
   READ_BODIES,
@@ -132,8 +132,9 @@ describe('錯誤訊息', () => {
     fetcher.fetch = (url) => {
       throw new Error(`Address unavailable: ${url}`);
     };
-    const res = backend.doPost({ idToken: 'MY-ID-TOKEN', action: 'whoami' });
+    const idToken = fakeJwt();
+    const res = backend.doPost({ idToken, action: 'whoami' });
     if (!res.error) return;
-    expectNone(JSON.stringify(res), ['MY-ID-TOKEN']);
+    expectNone(JSON.stringify(res), [idToken]);
   });
 });
