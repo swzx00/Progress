@@ -2,8 +2,9 @@ name: 部署正式站
 
 # push main 時檢查、建置，並用 GitHub 官方的 Pages action 部署（不再使用 gh-pages 分支）。
 # repo 的 Settings → Pages → Source 必須設成「GitHub Actions」。
-# 冒煙測試失敗時會推 LINE（重用後端那組 token）：這個 workflow 只在 push main／手動觸發、不吃 fork PR，
-# 所以用 secret 不會外洩（跟 ci.yml「不使用 secret」的限制不同）。沒設 secret 時略過，GitHub 本來就會寄失敗信。
+# 任何階段失敗都會推 LINE（建置前檢查／npm audit、部署、冒煙測試；重用後端那組 token）：這個 workflow 只在
+# push main／手動觸發、不吃 fork PR，所以用 secret 不會外洩（跟 ci.yml「不使用 secret」的限制不同）。
+# 沒設 secret 時略過，GitHub 本來就會寄失敗信。
 
 on:
   push:
@@ -102,22 +103,44 @@ jobs:
           SMOKE_COMMIT: ${{ github.sha }}
         run: npm run test:smoke
 
-      # 冒煙測試失敗時推 LINE：重用後端那組 token，需在 repo 的 Actions secrets 設 LINE_CHANNEL_ACCESS_TOKEN、LINE_USER_ID。
-      # 成功不推；沒設 secret 時略過（不讓缺 secret 變成另一個失敗）。token 只透過 env 傳入、不寫進 log
+  # 任何階段失敗都推 LINE（建置前檢查／npm audit、部署、冒煙測試），依失敗階段給不同訊息。
+  # needs 全部階段＋if: failure()：只要有一個失敗就跑，全部成功時略過（不重複通知）。
+  # 重用後端那組 token，需在 repo 的 Actions secrets 設 LINE_CHANNEL_ACCESS_TOKEN、LINE_USER_ID。
+  # 沒設 secret 時略過（不讓缺 secret 變成另一個失敗）。token 只透過 env 傳入、不寫進 log
+  notify-failure:
+    needs: [build, deploy, smoke]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
       - name: 失敗時推 LINE
-        if: failure()
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT_SHA: ${{ github.sha }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
         run: |
           if [ -z "${LINE_CHANNEL_ACCESS_TOKEN}" ] || [ -z "${LINE_USER_ID}" ]; then
             echo '未設定 LINE_CHANNEL_ACCESS_TOKEN／LINE_USER_ID，略過 LINE 通知（GitHub 會寄失敗信）'
             exit 0
           fi
+          if [ "${BUILD_RESULT}" = 'failure' ]; then
+            STATUS='正式站部署前檢查失敗（lint／stylelint／測試／npm audit／建置）'
+            DETAIL='部署被擋下、沒有上線，正式站維持前一版。請看執行紀錄修正後再推一次。'
+          elif [ "${DEPLOY_RESULT}" = 'failure' ]; then
+            STATUS='正式站部署步驟失敗'
+            DETAIL='建置通過但 Pages 部署失敗，正式站可能維持前一版。請看執行紀錄。'
+          else
+            STATUS='正式站部署後冒煙測試失敗'
+            DETAIL='新版已上線但冒煙測試沒通過，請確認是否回滾。'
+          fi
           DATE="$(TZ=Asia/Taipei date '+%Y/%m/%d')"
-          TEXT="$(printf '⭐【Progress 工作進度】📢通知\n\n日期：%s\n狀態：正式站部署後冒煙測試失敗\n內容：\n新版已上線但冒煙測試沒通過，請確認是否回滾。\ncommit：%s\n\n執行紀錄：%s' "${DATE}" "${COMMIT_SHA}" "${RUN_URL}")"
+          TEXT="$(printf '⭐【Progress 工作進度】📢通知\n\n日期：%s\n狀態：%s\n內容：\n%s\ncommit：%s\n\n執行紀錄：%s' "${DATE}" "${STATUS}" "${DETAIL}" "${COMMIT_SHA}" "${RUN_URL}")"
           payload="$(jq -n --arg to "$LINE_USER_ID" --arg text "$TEXT" \
             '{to: $to, messages: [{type: "text", text: $text}]}')"
           code="$(curl -sS -o /tmp/line_resp.txt -w '%{http_code}' --max-time 30 -X POST \

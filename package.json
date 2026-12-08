@@ -61,7 +61,8 @@
       "minimatch": "^11.0.10"
     },
     "exceljs": {
-      "uuid": "^11.1.1"
+      "uuid": "^11.1.1",
+      "unzipper": "^0.12.5"
     }
   },
   "msw": {
