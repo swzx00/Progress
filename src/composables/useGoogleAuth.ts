@@ -11,13 +11,6 @@ interface GoogleCredentialResponse {
   credential: string;
 }
 
-/** google.accounts.id.prompt() 的狀態通知；FedCM 底下部分方法可能不存在，一律用可選呼叫 */
-interface PromptMomentNotification {
-  isSkippedMoment?: () => boolean;
-  isDismissedMoment?: () => boolean;
-  isNotDisplayed?: () => boolean;
-}
-
 declare global {
   interface Window {
     google?: {
@@ -31,7 +24,7 @@ declare global {
             itp_support?: boolean;
           }) => void;
           renderButton: (element: HTMLElement, options: Record<string, unknown>) => void;
-          prompt?: (listener?: (notification: PromptMomentNotification) => void) => void;
+          prompt?: () => void;
           disableAutoSelect: () => void;
         };
       };
@@ -99,6 +92,12 @@ const decodeJwtPayload = (token: string): Record<string, unknown> => {
 const EXPIRY_MARGIN_MS = 60 * 1000;
 /** 續期等多久沒拿到新 token 就算失敗（Google 沒回應、被瀏覽器擋下） */
 const REFRESH_TIMEOUT_MS = 15 * 1000;
+/**
+ * 呼叫 prompt() 後這段時間內沒拿到憑證就當失敗，快速回到登入畫面。
+ * 取代已淘汰的 isNotDisplayed()／isSkippedMoment()（FedCM 不能自動登入時——例如 10 分鐘冷卻、無痕——
+ * 原本靠它們立刻判失敗）。比 REFRESH_TIMEOUT_MS 短，是正常情況下的主要逾時；REFRESH_TIMEOUT_MS 當總兜底。
+ */
+const PROMPT_FAIL_MS = 3500;
 /** 續期時先跟其他分頁要 token，等多久沒回應才呼叫 prompt() */
 const PEER_WAIT_MS = 300;
 
@@ -289,15 +288,12 @@ const refreshLogin = (): Promise<boolean> => {
       // 其他分頁給了 token，續期已經結束
       if (pendingRefresh?.promise !== promise) return;
       await ensureInitialized();
-      gis.prompt?.((notification) => {
-        if (
-          notification.isNotDisplayed?.() ||
-          notification.isSkippedMoment?.() ||
-          notification.isDismissedMoment?.()
-        ) {
-          settleRefresh(false);
-        }
-      });
+      // FedCM 底下 prompt() 不回報 display／skipped moment，且只要帶 moment callback，GSI 就會在 console
+      // 印棄用警告（跟有沒有呼叫被淘汰的方法無關）。所以這裡不帶 callback，純靠短逾時判斷失敗：
+      // prompt() 後 PROMPT_FAIL_MS 內沒拿到憑證（initialize 的 callback 沒被呼叫）就當失敗，回登入畫面。
+      const promptTimeout = setTimeout(() => settleRefresh(false), PROMPT_FAIL_MS);
+      void promise.then(() => clearTimeout(promptTimeout));
+      gis.prompt?.();
     })
     .catch(() => settleRefresh(false));
   return promise;

@@ -3,12 +3,36 @@
     "id": "10055",
     "hosts": ["script.google.com", "script.googleusercontent.com"],
     "name": "CSP 相關警告（Content Security Policy）",
-    "reason": "掃描對象是正式站的 Apps Script API；CSP 標頭由 Google 的回應（script.google.com / script.googleusercontent.com）送出，Apps Script 的 ContentService 無法設定自訂回應標頭，我們無法控制。我們自家的 CSP 在 GitHub Pages 前端（以 <meta> 送出），由前端目標另行檢視。注意：hosts 已限定 Google 主機，同一條規則若出現在我們自己的網域仍會照常示警。"
+    "reason": "掃描對象是正式站的 Apps Script API；CSP 標頭由 Google 的回應（script.google.com / script.googleusercontent.com）送出，Apps Script 的 ContentService 無法設定自訂回應標頭，我們無法控制。我們自家的 CSP 在 GitHub Pages 前端另行檢視。注意：hosts 已限定 Google 主機，同一條規則若出現在我們自己的網域仍會照常示警。"
   },
   {
     "id": "10098",
     "hosts": ["script.google.com", "script.googleusercontent.com"],
     "name": "Cross-Domain Misconfiguration（CORS）",
     "reason": "同為 Apps Script API 回應的 CORS 標頭，由 Google 送出、不可控。且 API 每個端點都需 Google ID Token 才能讀寫，CORS 寬鬆不會繞過驗證，實際風險低。hosts 已限定 Google 主機。"
+  },
+  {
+    "id": "10055",
+    "hosts": ["swzx00.github.io"],
+    "name": "CSP 相關警告（前端 GitHub Pages）",
+    "reason": "前端 CSP 以 <meta> 送出（GitHub Pages 不能設 HTTP header）。『Failure to Define Directive with No Fallback』主要是 frame-ancestors 無法在 <meta> 生效；『style-src unsafe-inline』為 Naive UI／Vue 執行時插入 inline style 所必需，改用 nonce／hash 代價高且不易支援。均為平台／框架限制。點閱劫持已由 src/utils/embed-guard.ts 在執行時防嵌入緩解。"
+  },
+  {
+    "id": "10098",
+    "hosts": ["swzx00.github.io"],
+    "name": "Cross-Domain Misconfiguration（前端 GitHub Pages）",
+    "reason": "GitHub Pages 對靜態資源預設回 Access-Control-Allow-Origin: *，平台行為，無法變更。本站資料存取一律需 Google ID Token，CORS 不影響授權。"
+  },
+  {
+    "id": "10020",
+    "hosts": ["swzx00.github.io"],
+    "name": "Missing Anti-clickjacking Header（前端 GitHub Pages）",
+    "reason": "GitHub Pages 不能設 X-Frame-Options，frame-ancestors 在 <meta> 亦無效；點閱劫持已由 src/utils/embed-guard.ts 在執行時防嵌入緩解。"
+  },
+  {
+    "id": "90003",
+    "hosts": ["swzx00.github.io"],
+    "name": "Sub Resource Integrity Attribute Missing（前端 GitHub Pages）",
+    "reason": "自家 bundle 與頁面同源，SRI 價值低；唯一跨源腳本為 Google 登入（accounts.google.com/gsi/client），Google 會持續更新該檔，釘 SRI 會導致每次更新即登入失效，故不採用。"
   }
 ]
