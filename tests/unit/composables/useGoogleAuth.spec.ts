@@ -34,13 +34,11 @@ const ownerToken = (expiresIn = 3600, extra: Record<string, unknown> = {}): stri
     ...extra,
   });
 
-type PromptListener = (notification: Record<string, () => boolean>) => void;
-
 const gis = {
   initialize: vi.fn(),
   renderButton: vi.fn(),
   disableAutoSelect: vi.fn(),
-  prompt: vi.fn<(listener?: PromptListener) => void>(),
+  prompt: vi.fn<() => void>(),
 };
 
 /**
@@ -125,9 +123,6 @@ const giveCredentialTo = async (tab: GoogleAuth, credential: string): Promise<vo
   };
   config.callback({ credential });
 };
-
-/** 最近一次 prompt() 傳進來的通知 listener */
-const lastPromptListener = (): PromptListener => gis.prompt.mock.calls.at(-1)![0]!;
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -245,11 +240,13 @@ describe('權限（whoami）', () => {
   });
 
   it('後端回 UNAUTHORIZED 且續期失敗：清掉登入', async () => {
+    vi.useFakeTimers();
     whoamiResponse = () => ({ error: '未登入或登入已失效', code: 'UNAUTHORIZED' });
     await giveCredential(ownerToken());
-    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
-    lastPromptListener()({ isSkippedMoment: () => true });
-    await vi.waitFor(() => expect(auth.isLoggedIn.value).toBe(false));
+    // FedCM 下 prompt() 不帶 callback、不回報，續期靠短逾時判失敗
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    expect(gis.prompt).toHaveBeenCalled();
+    expect(auth.isLoggedIn.value).toBe(false);
     expect(auth.roleStatus.value).toBe('idle');
   });
 
@@ -314,17 +311,15 @@ describe('重新整理時自動登入（tryAutoLogin）', () => {
     await vi.waitFor(() => expect(auth.isAuthorized.value).toBe(true));
   });
 
-  it.each(['isNotDisplayed', 'isSkippedMoment', 'isDismissedMoment'])(
-    'Google 沒給（%s，例如 10 分鐘冷卻、無痕模式）：維持未登入，不丟錯',
-    async (moment) => {
-      localStorage.setItem(HINT_KEY, '1');
-      const pending = auth.tryAutoLogin();
-      await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
-      lastPromptListener()({ [moment]: () => true });
-      expect(await pending).toBe(false);
-      expect(auth.isLoggedIn.value).toBe(false);
-    },
-  );
+  it('Google 沒給（10 分鐘冷卻、無痕）：FedCM 下 prompt 沒回報，短逾時後維持未登入', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(HINT_KEY, '1');
+    const pending = auth.tryAutoLogin();
+    // FedCM 下不再呼叫 isNotDisplayed()／isSkippedMoment()，listener 不回報任何事，靠短逾時判失敗
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    expect(await pending).toBe(false);
+    expect(auth.isLoggedIn.value).toBe(false);
+  });
 
   it('已經登入：不再自動登入', async () => {
     await giveCredential(ownerToken());
@@ -346,19 +341,20 @@ describe('續期（refreshLogin）', () => {
   });
 
   it('同時有好幾個續期：只呼叫一次 prompt，一起拿到結果', async () => {
+    vi.useFakeTimers();
     await giveCredential(ownerToken());
     const a = auth.refreshLogin();
     const b = auth.refreshLogin();
-    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalledTimes(1));
-    lastPromptListener()({ isSkippedMoment: () => true });
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    expect(gis.prompt).toHaveBeenCalledTimes(1);
     expect(await Promise.all([a, b])).toEqual([false, false]);
   });
 
-  it('15 秒內 Google 沒回應：算續期失敗', async () => {
+  it('prompt 後短逾時內 Google 沒回應（FedCM 不再有 isNotDisplayed／isSkippedMoment）：算續期失敗', async () => {
     vi.useFakeTimers();
     await giveCredential(ownerToken());
     const pending = auth.refreshLogin();
-    await vi.advanceTimersByTimeAsync(15 * 1000);
+    await vi.advanceTimersByTimeAsync(5 * 1000);
     expect(await pending).toBe(false);
   });
 
@@ -412,12 +408,13 @@ describe('分頁之間共用 token', () => {
   });
 
   it('其他分頁的 token 也過期了：不收，照常呼叫 prompt', async () => {
+    vi.useFakeTimers();
     await giveCredential(ownerToken(30));
     const tab = await load();
     localStorage.setItem(HINT_KEY, '1');
     const pending = tab.tryAutoLogin();
-    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalledTimes(1));
-    lastPromptListener()({ isSkippedMoment: () => true });
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    expect(gis.prompt).toHaveBeenCalledTimes(1);
     expect(await pending).toBe(false);
     expect(tab.isLoggedIn.value).toBe(false);
   });
@@ -475,11 +472,12 @@ describe('ensureFreshLogin', () => {
   });
 
   it('過期了而且續期失敗：回到未登入，但保留自動登入（不是使用者自己登出）', async () => {
+    vi.useFakeTimers();
     await giveCredential(ownerToken(3600));
     vi.spyOn(Date, 'now').mockReturnValue((nowSec() + 3600) * 1000);
     const pending = auth.ensureFreshLogin();
-    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
-    lastPromptListener()({ isSkippedMoment: () => true });
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    expect(gis.prompt).toHaveBeenCalled();
     expect(await pending).toBe(false);
     expect(auth.isLoggedIn.value).toBe(false);
     expect(localStorage.getItem(HINT_KEY)).toBe('1');
@@ -526,13 +524,15 @@ describe('寫入被後端退回時續期重送（withLoginRetry）', () => {
   });
 
   it('續期失敗：丟出原本的 UNAUTHORIZED，不重送', async () => {
+    vi.useFakeTimers();
     await giveCredential(ownerToken());
     const error = new apiError('登入已過期', 'UNAUTHORIZED');
     const run = vi.fn<(token: string) => Promise<void>>().mockRejectedValue(error);
     const pending = auth.withLoginRetry('token', run);
-    await vi.waitFor(() => expect(gis.prompt).toHaveBeenCalled());
-    lastPromptListener()({ isSkippedMoment: () => true });
-    await expect(pending).rejects.toBe(error);
+    // 先接住 rejection 再推進計時器，避免「未處理的 rejection」警告
+    const rejects = expect(pending).rejects.toBe(error);
+    await vi.advanceTimersByTimeAsync(5 * 1000);
+    await rejects;
     expect(run).toHaveBeenCalledTimes(1);
   });
 
