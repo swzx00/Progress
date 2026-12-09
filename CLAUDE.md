@@ -81,7 +81,7 @@
   | 欄位驗證 | `shared/validation-schema.json`（唯一事實來源，前端直接 import）↔ `Code.gs` 的 `VALIDATION_RULES`、`LEAVE_RULES`、`DAILY_HOURS_MAX`、`WORK_HOURS_DAILY_STANDARD` |
   | 狀態選項 | `src/types/work-item.ts` 的 `STATUS_OPTIONS`（要 `as const`，不放 JSON）↔ `Code.gs` 的 `STATUS_OPTIONS` |
   | 每日項次規則 | `Code.gs` 的 `getNextDailyIndex_` ↔ `useWorkItems.ts` 的 `fetchDaySummary` ↔ MSW |
-  | 本日總結文字 | `src/utils/day-summary.ts` 的 `buildDaySummary` ↔ `AutoFill.gs` 的 `buildDaySummary_`（含 `EXCLUDED_PROJECTS`、`TASK_CODE_PATTERN`） |
+  | 本日總結文字 | `src/utils/day-summary.ts` 的 `buildDaySummary` ↔ `AutoFill.gs` 的 `buildDaySummary_`（含 `EXCLUDED_PROJECTS`、`TASK_CODE_PATTERN`、`LEAVE_HALF_DAY_HOURS`） |
   | 工時超過訊息 | 前端 `dailyHoursMessage` ↔ `Code.gs` 的 `dailyHoursError_` ↔ MSW |
   | 搜尋比對 | `src/utils/search-work-items.ts` 的 `matchesSearch` ↔ `Code.gs` 的 `matchesSearch_` |
   | 選項清單的值 | `src/validation/work-item.ts` 的 `validateOptionValue` ↔ `Code.gs` 的 `validateOptionValue_` |

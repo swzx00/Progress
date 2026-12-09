@@ -23,6 +23,7 @@ export interface CodeGs {
   STATUS_OPTIONS: string[];
   DAILY_HOURS_MAX: number;
   WORK_HOURS_DAILY_STANDARD: number;
+  LEAVE_HALF_DAY_HOURS: number;
   RECENT_DAYS: number;
   RANGE_MAX_DAYS: number;
   THEME_MODE_VALUES: string[];
@@ -43,7 +44,6 @@ export interface CodeGs {
   /** AutoFill.gs 的 AUTO_FILL_URL_PATTERN.source（RegExp 經過下面的 JSON 轉換會變成空物件，另外取） */
   autoFillUrlPatternSource: () => string;
   buildDaySummary_: (items: unknown[]) => string;
-  leaveStartTime_: (leaveHours: number, workHours: unknown) => string | null;
 }
 
 export const loadCodeGs = (): CodeGs => {
