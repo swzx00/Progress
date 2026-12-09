@@ -47,8 +47,8 @@
 
 `Code.gs` 有幾套規則是從前端手動同步過去的。`tests/apps-script/consistency.spec.ts` 用 `node:vm` 載入 `Code.gs` 與 `AutoFill.gs`（頂層只有 `var` 與 `function`，不會呼叫 Apps Script 服務），比對：
 
-- 常數：`VALIDATION_RULES` ↔ `shared/validation-schema.json`、`LEAVE_RULES`、`STATUS_OPTIONS`、每日工時上限、工時設定標準、近期紀錄天數、匯出天數上限、搜尋欄位與上限、自動填入的姓名與填入字數上限、網址格式（`AUTO_FILL_URL_PATTERN` 的 source；RegExp 經過載入器的 JSON 轉換會變成空物件，用 `autoFillUrlPatternSource()` 直接在 vm 裡取）
-- 函式（同一組案例跑兩邊，結果要相同）：`validateItem_` ↔ `validateWorkItem`／`validateLeave`、`dailyHoursError_` ↔ `dailyHoursMessage`、`validateWorkHours_` ↔ `validateWorkHoursSetting`、`matchesSearch_` ↔ `matchesSearch`、`buildDaySummary_` ↔ `buildDaySummary`、`leaveStartTime_` ↔ `hoursToRange(每日工時 − 請假, 請假).start`、`validateAutoFill_` ↔ `validateAutoFillSetting`（啟用／停用 × 各種網址 × 各種姓名的組合）
+- 常數：`VALIDATION_RULES` ↔ `shared/validation-schema.json`、`LEAVE_RULES`、`STATUS_OPTIONS`、每日工時上限、工時設定標準、近期紀錄天數、匯出天數上限、搜尋欄位與上限、自動填入的姓名與填入字數上限、本日總結的請假半天門檻（`LEAVE_HALF_DAY_HOURS`）、網址格式（`AUTO_FILL_URL_PATTERN` 的 source；RegExp 經過載入器的 JSON 轉換會變成空物件，用 `autoFillUrlPatternSource()` 直接在 vm 裡取）
+- 函式（同一組案例跑兩邊，結果要相同）：`validateItem_` ↔ `validateWorkItem`／`validateLeave`、`dailyHoursError_` ↔ `dailyHoursMessage`、`validateWorkHours_` ↔ `validateWorkHoursSetting`、`matchesSearch_` ↔ `matchesSearch`、`buildDaySummary_` ↔ `buildDaySummary`（含各種請假組合）、`validateAutoFill_` ↔ `validateAutoFillSetting`（啟用／停用 × 各種網址 × 各種姓名的組合）
 
 改 `Code.gs` 或前端任一邊，這裡失敗就代表另一邊忘了改。
 

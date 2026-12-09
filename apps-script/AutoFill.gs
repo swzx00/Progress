@@ -2,7 +2,7 @@
  * 「工作進度」自動填入：每個工作日把當天的本日總結填進別人的試算表（規則見 docs/auto-fill.md）。
  *
  * 跟 Code.gs 放在同一個 Apps Script 專案（共用全域）：這裡用到 Code.gs 的讀寫工具（getSpreadsheet_、readDay_、
- * getWorkHours_、isLeaveItem_…）與常數（WORK_HOURS_DAILY_STANDARD、LOCK_WAIT_MS…）；
+ * isLeaveItem_、roundHours_…）與常數（WORK_HOURS_DAILY_STANDARD、LOCK_WAIT_MS…）；
  * Code.gs 的 doPost 驗證登入、拿鎖後，把 getAutoFillSetting／saveAutoFillSetting／autoFillNow 轉到這裡。
  *
  * 部署：
@@ -35,7 +35,10 @@ var AUTO_FILL_TIME_ZONE = 'Asia/Taipei';
 var AUTO_FILL_SCAN_ROWS = 10;
 var AUTO_FILL_SCAN_COLUMNS = 4;
 // 本日總結不列的專案名稱，手動同步自前端 src/utils/day-summary.ts 的 EXCLUDED_PROJECTS
+// （當天有請假、其他紀錄全是這些專案時例外，照樣列出）
 var DAY_SUMMARY_EXCLUDED_PROJECTS = ['會議討論'];
+// 請假合計達到這個時數才在本日總結寫出請假（半天），手動同步自前端 src/utils/day-summary.ts 的 LEAVE_HALF_DAY_HOURS
+var LEAVE_HALF_DAY_HOURS = 3.5;
 // 工作目標開頭的單號，手動同步自前端 src/utils/day-summary.ts 的 TASK_CODE_PATTERN
 var TASK_CODE_PATTERN = /^(#\d{4,5}|T\d{4,5})(?!\d)/;
 // 台灣辦公日曆（跟前端 src/composables/useTaiwanHolidays.ts 同一份資料），判斷今天要不要填
@@ -43,8 +46,7 @@ var HOLIDAY_DATA_URL = 'https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/';
 
 // ===== 本日總結與填入內容 =====
 
-// 本日總結文字，規則跟前端 src/utils/day-summary.ts 的 buildDaySummary 相同，改一邊要一起改：
-// 排除請假與「會議討論」，照項次排序後從 1 重新編號；第一行「N.標題」，下面每行處理內容前面加「- 」
+// 本日總結文字，規則跟前端 src/utils/day-summary.ts 的 buildDaySummary 相同，改一邊要一起改（使用者決定，2026-12-09）
 function extractTaskCode_(target) {
   var match = TASK_CODE_PATTERN.exec(String(target || '').trim());
   return match ? match[1] : '';
@@ -62,14 +64,13 @@ function buildDaySummaryHeading_(item) {
   return String(item.專案名稱 || '').trim() || String(item.工作目標 || '').trim();
 }
 
-function buildDaySummary_(items) {
+function isDaySummaryExcluded_(item) {
+  return DAY_SUMMARY_EXCLUDED_PROJECTS.indexOf(String(item.專案名稱 || '').trim()) !== -1;
+}
+
+// 照項次排序後重新從 1 編號，每筆一段：「N.標題」＋處理內容每行「- 」
+function buildDaySummaryItems_(items) {
   return items
-    .filter(function (item) {
-      return (
-        !isLeaveItem_(item) &&
-        DAY_SUMMARY_EXCLUDED_PROJECTS.indexOf(String(item.專案名稱 || '').trim()) === -1
-      );
-    })
     .slice()
     .sort(function (a, b) {
       return a.項次 - b.項次;
@@ -87,54 +88,65 @@ function buildDaySummary_(items) {
     .join('\n');
 }
 
-function formatMinutes_(minutes) {
-  var pad = function (n) {
-    return (n < 10 ? '0' : '') + n;
-  };
-  return pad(Math.floor(minutes / 60)) + ':' + pad(minutes % 60);
+/**
+ * 請假那一行與位置（others 不是空的、請假合計已達半天時才呼叫）：
+ * - 只有一筆請假、未滿每日工時，項次比所有其他紀錄都小 →「上午請假」放最前面
+ * - 只有一筆請假、未滿每日工時，項次比所有其他紀錄都大 →「下午請假」放最後面
+ * - 其他（一筆夾在中間、多筆、達到每日工時）→ 最後面「請假 N 小時」
+ */
+function buildDaySummaryLeaveLine_(leaves, others, leaveHours) {
+  if (leaves.length === 1 && leaveHours < WORK_HOURS_DAILY_STANDARD) {
+    var indexes = others.map(function (item) {
+      return item.項次;
+    });
+    var leaveIndex = leaves[0].項次;
+    if (leaveIndex < Math.min.apply(null, indexes)) return { text: '上午請假', before: true };
+    if (leaveIndex > Math.max.apply(null, indexes)) return { text: '下午請假', before: false };
+  }
+  return { text: '請假 ' + String(leaveHours) + ' 小時', before: false };
 }
 
 /**
- * 請假從幾點開始：上班時間往後累計「每日工時 − 請假時數」（跨過午休就跳過，剛好落在午休開始移到午休結束），
- * 等於下班時間往前扣請假時數。跟前端 src/utils/work-hours.ts 的 hoursToRange(總工時 − 請假, 請假).start 相同。
- * 沒有工時設定、請假時數不小於每日工時（整天請假）回 null
+ * 本日總結：
+ * - 工作紀錄（請假以外）照項次重新編號，專案名稱「會議討論」不列，例外是當天有請假、其他紀錄全是會議討論時照樣列出
+ * - 沒有請假：只有總結
+ * - 只有請假、沒有其他紀錄：只有「請假」
+ * - 請假合計未滿 LEAVE_HALF_DAY_HOURS：不寫請假，只有總結
+ * - 達到 LEAVE_HALF_DAY_HOURS：照 buildDaySummaryLeaveLine_ 加一行請假，跟總結之間空一行
  */
-function leaveStartTime_(leaveHours, workHours) {
-  if (!workHours) return null;
-  var start = parseTime_(workHours.start);
-  var end = parseTime_(workHours.end);
-  var breakStart = parseTime_(workHours.breakStart);
-  var breakEnd = parseTime_(workHours.breakEnd);
-  var hasBreak = breakStart !== null && breakEnd !== null && breakStart < breakEnd;
-  var breakMinutes = hasBreak ? breakEnd - breakStart : 0;
-  var workMinutes = end - start - breakMinutes - Math.round(leaveHours * 60);
-  if (start === null || end === null || !(leaveHours > 0) || workMinutes <= 0) return null;
+function buildDaySummary_(items) {
+  var leaves = items.filter(function (item) {
+    return isLeaveItem_(item);
+  });
+  var others = items.filter(function (item) {
+    return !isLeaveItem_(item);
+  });
+  var notExcluded = others.filter(function (item) {
+    return !isDaySummaryExcluded_(item);
+  });
+  if (!leaves.length) return buildDaySummaryItems_(notExcluded);
+  if (!others.length) return '請假';
 
-  var at = start + workMinutes;
-  if (hasBreak && start < breakStart && at > breakStart) at += breakMinutes;
-  if (hasBreak && at >= breakStart && at < breakEnd) at = breakEnd;
-  return formatMinutes_(at);
-}
-
-/**
- * 要填進工程部日報表的文字（使用者決定）：
- * - 只有請假（本日總結是空的）→「請假」
- * - 有工作也有請假 → 本日總結最後空一行，加「HH:MM 請假」（時間見 leaveStartTime_，算不出來就只寫「請假」）
- * - 沒有請假 → 本日總結
- */
-function buildAutoFillText_(items, workHours) {
-  var summary = buildDaySummary_(items);
+  var summary = buildDaySummaryItems_(notExcluded.length ? notExcluded : others);
   var leaveHours = 0;
-  var hasLeave = false;
-  items.forEach(function (item) {
-    if (!isLeaveItem_(item)) return;
-    hasLeave = true;
+  leaves.forEach(function (item) {
     leaveHours += Number(item.今日工時) || 0;
   });
-  if (!hasLeave) return summary;
-  if (!summary) return '請假';
-  var start = leaveStartTime_(roundHours_(leaveHours), workHours);
-  return summary + '\n\n' + (start ? start + ' 請假' : '請假');
+  leaveHours = roundHours_(leaveHours);
+  if (leaveHours < LEAVE_HALF_DAY_HOURS) return summary;
+
+  var leaveLine = buildDaySummaryLeaveLine_(leaves, others, leaveHours);
+  var parts = leaveLine.before ? [leaveLine.text, summary] : [summary, leaveLine.text];
+  return parts
+    .filter(function (s) {
+      return s;
+    })
+    .join('\n\n');
+}
+
+// 要填進工程部日報表的文字：就是本日總結（請假的寫法見 buildDaySummary_，使用者決定，2026-12-09）
+function buildAutoFillText_(items) {
+  return buildDaySummary_(items);
 }
 
 // 驗證規則與訊息跟前端 src/utils/auto-fill.ts 的 validateAutoFillSetting 相同，改一邊要一起改。
@@ -500,7 +512,7 @@ function runAutoFill_(now) {
         return entry.item;
       })
     : [];
-  var text = buildAutoFillText_(items, getWorkHours_());
+  var text = buildAutoFillText_(items);
   if (!text) {
     notifyAutoFill_(date, '今天沒有可以填入的工作紀錄', '請先在工作進度補上今天的紀錄，再手動填到工程部日報表。');
     return { status: 'empty' };

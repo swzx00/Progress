@@ -116,6 +116,13 @@ it('沒有紀錄：顯示「這天沒有紀錄」，沒有 Textarea 與複製按
   expect(wrapper.find('.day-summary__copy-btn').exists()).toBe(false);
 });
 
+it('整天請假：Textarea 放「請假」，可以複製', () => {
+  const wrapper = mountModal([makeItem({ 狀態: '休假', 工作目標: '特休', 今日工時: 8 })]);
+  expect(wrapper.text()).not.toContain('這天沒有紀錄');
+  expect(textarea(wrapper).element.value).toBe('請假');
+  expect(wrapper.find('.day-summary__copy-btn').exists()).toBe(true);
+});
+
 it('✕、點背景：emit close', async () => {
   const wrapper = mountModal();
   await wrapper.get('button[aria-label="關閉"]').trigger('click');
