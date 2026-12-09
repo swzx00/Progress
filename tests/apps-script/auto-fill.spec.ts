@@ -172,9 +172,8 @@ describe('自動填入設定', () => {
 
 describe('填入的文字', () => {
   const text = (items: Partial<WorkItem>[]): string =>
-    (backend.global.buildAutoFillText_ as (items: unknown[], workHours: unknown) => string)(
+    (backend.global.buildAutoFillText_ as (items: unknown[]) => string)(
       items.map((item) => ({ ...input(), 項次: 1, ...item })),
-      WORK_HOURS,
     );
 
   it('沒有請假：本日總結', () => {
@@ -187,27 +186,19 @@ describe('填入的文字', () => {
     expect(text([leaveInput({ 今日工時: 2 })])).toBe('請假');
   });
 
-  it('有工作也有請假：最後空一行加「HH:MM 請假」（下班時間往前扣請假時數，跨午休要跳過）', () => {
+  it('有工作也有請假：照本日總結的請假規則（上午／下午請假、請假 N 小時、未滿半天不寫）', () => {
     const work = { 專案名稱: '官網', 處理內容: '' };
-    expect(text([work, { ...leaveInput({ 今日工時: 2 }), 項次: 2 }])).toBe('1.官網\n\n16:00 請假');
-    expect(text([work, { ...leaveInput({ 今日工時: 5 }), 項次: 2 }])).toBe('1.官網\n\n13:00 請假');
-    expect(text([work, { ...leaveInput({ 今日工時: 6 }), 項次: 2 }])).toBe('1.官網\n\n11:00 請假');
-  });
-
-  it('沒有工時設定：只寫「請假」', () => {
-    const build = backend.global.buildAutoFillText_ as (
-      items: unknown[],
-      workHours: unknown,
-    ) => string;
     expect(
-      build(
-        [
-          { ...input({ 專案名稱: '官網' }), 項次: 1 },
-          { ...leaveInput({ 今日工時: 2 }), 項次: 2 },
-        ],
-        null,
-      ),
-    ).toBe('1.官網\n\n請假');
+      text([
+        { ...leaveInput({ 今日工時: 4 }), 項次: 1 },
+        { ...work, 項次: 2 },
+      ]),
+    ).toBe('上午請假\n\n1.官網');
+    expect(text([work, { ...leaveInput({ 今日工時: 4 }), 項次: 2 }])).toBe('1.官網\n\n下午請假');
+    expect(text([work, { ...leaveInput({ 今日工時: 4 }), 項次: 2 }, { ...work, 項次: 3 }])).toBe(
+      '1.官網\n2.官網\n\n請假 4 小時',
+    );
+    expect(text([work, { ...leaveInput({ 今日工時: 2 }), 項次: 2 }])).toBe('1.官網');
   });
 });
 
@@ -299,11 +290,11 @@ describe('自動執行（觸發器）', () => {
       expect(notices()[0]!.body).toContain('1.官網');
     });
 
-    it('工作加請假剛好 8 小時：寫入，最後加請假時間', () => {
-      create({ 專案名稱: '官網', 今日工時: 6 });
-      post({ action: 'create', item: leaveInput({ 今日工時: 2 }) });
+    it('工作加請假剛好 8 小時：寫入，照本日總結的請假規則', () => {
+      create({ 專案名稱: '官網', 今日工時: 4 });
+      post({ action: 'create', item: leaveInput({ 今日工時: 4 }) });
       expect(run().status).toBe('written');
-      expect(myCell()).toBe('1.官網\n\n16:00 請假');
+      expect(myCell()).toBe('1.官網\n\n下午請假');
       expect(notices()).toHaveLength(1);
       expect(notices()[0]!.body).toContain('【Progress 工作進度】 2099/01/05 已自動填入。');
     });

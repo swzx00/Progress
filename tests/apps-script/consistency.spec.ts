@@ -12,7 +12,7 @@ import {
   validateAutoFillSetting,
   type AutoFillSetting,
 } from '@/utils/auto-fill';
-import { buildDaySummary } from '@/utils/day-summary';
+import { LEAVE_HALF_DAY_HOURS, buildDaySummary } from '@/utils/day-summary';
 import { RECENT_DAYS } from '@/utils/recent-history';
 import { EXPORT_MAX_DAYS } from '@/utils/export-excel';
 import {
@@ -24,9 +24,7 @@ import {
 } from '@/utils/search-work-items';
 import {
   WORK_HOURS_DAILY_STANDARD,
-  hoursToRange,
   validateWorkHoursSetting,
-  workHoursTotal,
   type WorkHoursSetting,
 } from '@/utils/work-hours';
 import {
@@ -91,6 +89,10 @@ describe('常數與規則表', () => {
   it('每日工時上限、工時設定標準', () => {
     expect(gs.DAILY_HOURS_MAX).toBe(DAILY_HOURS_MAX);
     expect(gs.WORK_HOURS_DAILY_STANDARD).toBe(WORK_HOURS_DAILY_STANDARD);
+  });
+
+  it('本日總結的請假半天門檻', () => {
+    expect(gs.LEAVE_HALF_DAY_HOURS).toBe(LEAVE_HALF_DAY_HOURS);
   });
 
   it('近期紀錄天數、匯出天數上限', () => {
@@ -303,28 +305,32 @@ describe('本日總結（自動填入用）：前端 buildDaySummary ↔ Code.gs
   it.each([[items], [items.slice(3, 4)], [[]]])('%#', (list) => {
     expect(gs.buildDaySummary_(list)).toBe(buildDaySummary(list));
   });
-});
 
-describe('請假開始時間：Code.gs leaveStartTime_ ↔ 前端 hoursToRange(每日工時 − 請假, 請假).start', () => {
-  const settings: WorkHoursSetting[] = [
-    { start: '09:00', end: '18:00', breakStart: '12:00', breakEnd: '13:00' },
-    { start: '08:30', end: '17:30', breakStart: '12:30', breakEnd: '13:30' },
-    { start: '10:00', end: '18:00' },
-  ];
-  const leaves = [0.25, 1, 2, 3, 3.5, 4, 5, 6, 7.75];
+  describe('請假', () => {
+    const leave = (項次: number, 今日工時: number) =>
+      makeItem({ id: `leave-${項次}`, 項次, 狀態: '休假', 工作目標: '特休', 今日工時 });
+    const work = (項次: number, 專案名稱 = '官網', 處理內容 = '修正') =>
+      makeItem({ id: `work-${項次}`, 項次, 專案名稱, 處理內容, 今日工時: 1 });
+    const meeting = (項次: number) => work(項次, '會議討論', '部門週會');
 
-  settings.forEach((setting) => {
-    it.each(leaves)(`${setting.start}～${setting.end} 請 %s 小時`, (leave) => {
-      const total = workHoursTotal(setting)!;
-      expect(gs.leaveStartTime_(leave, setting)).toBe(
-        hoursToRange(total - leave, leave, setting)!.start,
-      );
+    it.each([
+      ['只有請假', [leave(1, 8)]],
+      ['只有請假（多筆、未滿半天）', [leave(1, 1), leave(2, 1)]],
+      ['未滿 3.5', [leave(1, 3.49), work(2)]],
+      ['剛好 3.5、最前面', [leave(1, 3.5), work(2)]],
+      ['最後面', [work(1), leave(2, 4)]],
+      ['夾在中間', [work(1), leave(2, 4), work(3)]],
+      ['夾在會議討論與工作之間', [meeting(1), leave(2, 4), work(3)]],
+      ['多筆都在前面', [leave(1, 2), leave(2, 2), work(3)]],
+      ['多筆前後都有', [leave(1, 2), work(2), leave(3, 1.75)]],
+      ['達每日工時又有工作', [leave(1, 8), work(2)]],
+      ['小數時數', [work(1), leave(2, 4.5), work(3)]],
+      ['只剩會議討論', [leave(1, 4), meeting(2)]],
+      ['只剩會議討論、未滿半天', [leave(1, 1), meeting(2)]],
+      ['會議討論以外還有工作', [leave(1, 4), meeting(2), work(3)]],
+    ])('%s', (_label, list) => {
+      expect(gs.buildDaySummary_(list)).toBe(buildDaySummary(list));
     });
-  });
-
-  it('整天請假、沒有設定回 null', () => {
-    expect(gs.leaveStartTime_(8, settings[0])).toBeNull();
-    expect(gs.leaveStartTime_(2, null)).toBeNull();
   });
 });
 
