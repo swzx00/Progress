@@ -42,7 +42,7 @@
     "eslint-plugin-vue": "^10.13.0",
     "fast-check": "^4.11.0",
     "happy-dom": "^21.0.4",
-    "msw": "^2.15.0",
+    "msw": "^3.0.9",
     "postcss-html": "^2.0.1",
     "prettier": "^3.10.2",
     "sass": "^1.108.2",
