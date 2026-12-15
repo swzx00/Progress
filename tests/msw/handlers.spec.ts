@@ -15,7 +15,7 @@ beforeEach(async () => {
   const { setupServer } = await import('msw/node');
   const { handlers } = await import('@/mocks/handlers');
   const instance = setupServer(...handlers);
-  instance.listen({ onUnhandledRequest: 'error' });
+  instance.listen({ onUnhandledFrame: 'error' });
   server = instance;
 });
 
