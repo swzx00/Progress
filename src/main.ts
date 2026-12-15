@@ -23,7 +23,7 @@ async function bootstrap(): Promise<void> {
   const shouldMockApi = import.meta.env.DEV && import.meta.env.VITE_ENABLE_MSW !== 'false';
   if (shouldMockApi) {
     const { worker } = await import('./mocks/browser');
-    await worker.start({ onUnhandledRequest: 'bypass' });
+    await worker.start({ onUnhandledFrame: 'bypass' });
   }
   createApp(App).use(router).mount('#app');
 }
