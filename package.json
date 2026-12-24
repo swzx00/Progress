@@ -45,7 +45,7 @@
     "msw": "^3.0.10",
     "postcss-html": "^2.0.1",
     "prettier": "^3.10.3",
-    "sass": "^1.109.0",
+    "sass": "^2.2.0",
     "stylelint": "^18.2.0",
     "stylelint-config-recess-order": "^7.10.2",
     "stylelint-config-recommended-vue": "^2.0.0",
