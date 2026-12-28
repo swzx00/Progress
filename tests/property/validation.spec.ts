@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import schema from '../../shared/validation-schema.json';
@@ -54,8 +54,8 @@ const formValues = (): fc.Arbitrary<WorkItemFormValues> =>
   });
 
 describe('工作紀錄驗證：validateWorkItem ↔ validateItem_', () => {
-  it('任意輸入，錯誤訊息與順序相同', () => {
-    fc.assert(
+  it('任意輸入，錯誤訊息與順序相同', async () => {
+    await fc.assert(
       fc.property(formValues(), (values) => {
         fc.pre(values.狀態 !== schema.leave.status);
         expect([...gs.validateItem_(toApi(values))]).toEqual(
@@ -68,8 +68,8 @@ describe('工作紀錄驗證：validateWorkItem ↔ validateItem_', () => {
 });
 
 describe('請假驗證：validateLeave ↔ validateItem_（狀態＝休假）', () => {
-  it('任意輸入，錯誤訊息與順序相同（固定欄位亂填也不影響）', () => {
-    fc.assert(
+  it('任意輸入，錯誤訊息與順序相同（固定欄位亂填也不影響）', async () => {
+    await fc.assert(
       fc.property(
         formValues(),
         fc.oneof(fc.constantFrom(...LEAVE_TYPES), textField(10)),
@@ -90,8 +90,8 @@ describe('請假驗證：validateLeave ↔ validateItem_（狀態＝休假）', 
 });
 
 describe('每日工時合計訊息：dailyHoursMessage ↔ dailyHoursError_', () => {
-  it('任意 0.25 倍數的時數（含浮點誤差累加出來的值）訊息相同', () => {
-    fc.assert(
+  it('任意 0.25 倍數的時數（含浮點誤差累加出來的值）訊息相同', async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.integer({ min: 0, max: 96 }).map((q) => q / 4),
@@ -126,8 +126,8 @@ describe('搜尋比對：matchesSearch ↔ matchesSearch_', () => {
     { requiredKeys: ['keyword'] },
   );
 
-  it('任意紀錄與關鍵字，比對結果相同', () => {
-    fc.assert(
+  it('任意紀錄與關鍵字，比對結果相同', async () => {
+    await fc.assert(
       fc.property(item, query, (record, q) => {
         // 後端 handleSearch_ 先 normalizeSearch_，空白關鍵字直接回錯誤、不會比對
         fc.pre(gs.normalizeSearch_(q.keyword) !== '');

@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { addDays, parseLocalDate, toLocalDateString } from '@/utils/date';
@@ -20,8 +20,8 @@ const diffDays = (a: string, b: string): number => {
 };
 
 describe('toLocalDateString／parseLocalDate', () => {
-  it('一天中任何時刻轉出來都是當天（本地時間），不會因為 UTC 差一天', () => {
-    fc.assert(
+  it('一天中任何時刻轉出來都是當天（本地時間），不會因為 UTC 差一天', async () => {
+    await fc.assert(
       fc.property(realDate(), fc.integer({ min: 0, max: DAY_MS - 1 }), (date, ms) => {
         const moment = new Date(date.getTime() + ms);
         // 加上的毫秒數沒跨到隔天才比（realDate 從 1980 年開始，台灣之後沒有日光節約時間，一天固定 24 小時）
@@ -31,8 +31,8 @@ describe('toLocalDateString／parseLocalDate', () => {
     );
   });
 
-  it('格式固定 YYYY-MM-DD，轉回來是當天本地午夜', () => {
-    fc.assert(
+  it('格式固定 YYYY-MM-DD，轉回來是當天本地午夜', async () => {
+    await fc.assert(
       fc.property(realDate(), (date) => {
         const text = toLocalDateString(date);
         expect(text).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -45,8 +45,8 @@ describe('toLocalDateString／parseLocalDate', () => {
 });
 
 describe('addDays', () => {
-  it('結果剛好差 n 天（跨月、跨年、閏年都一樣）', () => {
-    fc.assert(
+  it('結果剛好差 n 天（跨月、跨年、閏年都一樣）', async () => {
+    await fc.assert(
       fc.property(realDate(), fc.integer({ min: -3000, max: 3000 }), (date, n) => {
         const from = toLocalDateString(date);
         expect(diffDays(from, addDays(from, n))).toBe(n);
@@ -54,8 +54,8 @@ describe('addDays', () => {
     );
   });
 
-  it('加 n 天再減 n 天回到原本那天；分兩次加等於一次加', () => {
-    fc.assert(
+  it('加 n 天再減 n 天回到原本那天；分兩次加等於一次加', async () => {
+    await fc.assert(
       fc.property(
         realDate(),
         fc.integer({ min: -500, max: 500 }),
@@ -69,8 +69,8 @@ describe('addDays', () => {
     );
   });
 
-  it('加 0 天不變，結果一定是存在的日期', () => {
-    fc.assert(
+  it('加 0 天不變，結果一定是存在的日期', async () => {
+    await fc.assert(
       fc.property(realDate(), fc.integer({ min: -400, max: 400 }), (date, n) => {
         const from = toLocalDateString(date);
         expect(addDays(from, 0)).toBe(from);

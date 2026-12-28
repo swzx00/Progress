@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -50,8 +50,8 @@ const anySetting = (): fc.Arbitrary<WorkHoursSetting> =>
   );
 
 describe('roundToQuarter', () => {
-  it('結果在 15 分鐘格線上、跟原本差不到 7.5 分鐘（最晚 23:45），再四捨五入一次不變', () => {
-    fc.assert(
+  it('結果在 15 分鐘格線上、跟原本差不到 7.5 分鐘（最晚 23:45），再四捨五入一次不變', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 1439 }), (minutes) => {
         const rounded = roundToQuarter(toTime(minutes));
         const value = parseTime(rounded)!;
@@ -63,8 +63,8 @@ describe('roundToQuarter', () => {
     );
   });
 
-  it('格式不對原樣回傳', () => {
-    fc.assert(
+  it('格式不對原樣回傳', async () => {
+    await fc.assert(
       fc.property(timeString(), (time) => {
         fc.pre(parseTime(time) === null);
         expect(roundToQuarter(time)).toBe(time);
@@ -74,8 +74,8 @@ describe('roundToQuarter', () => {
 });
 
 describe('rangeToHours', () => {
-  it('結束不晚於開始回 null；否則介於 0 到時段長度之間，是 0.25 的倍數', () => {
-    fc.assert(
+  it('結束不晚於開始回 null；否則介於 0 到時段長度之間，是 0.25 的倍數', async () => {
+    await fc.assert(
       fc.property(quarter(0, 1425), quarter(0, 1425), validSetting(), (from, to, setting) => {
         const hours = rangeToHours(toTime(from), toTime(to), setting);
         if (to <= from) {
@@ -90,8 +90,8 @@ describe('rangeToHours', () => {
     );
   });
 
-  it('上班到下班整段 = 設定的每日工時', () => {
-    fc.assert(
+  it('上班到下班整段 = 設定的每日工時', async () => {
+    await fc.assert(
       fc.property(validSetting(), (setting) => {
         expect(rangeToHours(setting.start, setting.end, setting)).toBe(workHoursTotal(setting));
       }),
@@ -100,8 +100,8 @@ describe('rangeToHours', () => {
 });
 
 describe('hoursToRange → rangeToHours', () => {
-  it('反推出的時段換算回來等於原本的小時；開始不早於上班、不落在午休裡', () => {
-    fc.assert(
+  it('反推出的時段換算回來等於原本的小時；開始不早於上班、不落在午休裡', async () => {
+    await fc.assert(
       fc.property(
         validSetting(),
         fc.integer({ min: 0, max: 64 }).map((q) => q / 4),
@@ -122,8 +122,8 @@ describe('hoursToRange → rangeToHours', () => {
     );
   });
 
-  it('只有結束超過 24:00 才回 null', () => {
-    fc.assert(
+  it('只有結束超過 24:00 才回 null', async () => {
+    await fc.assert(
       fc.property(
         validSetting(),
         fc.integer({ min: 0, max: 32 }).map((q) => q / 4),
@@ -143,8 +143,8 @@ describe('hoursToRange → rangeToHours', () => {
 });
 
 describe('工時設定驗證：validateWorkHoursSetting ↔ validateWorkHours_', () => {
-  it('任意輸入結果相同', () => {
-    fc.assert(
+  it('任意輸入結果相同', async () => {
+    await fc.assert(
       fc.property(fc.oneof(anySetting(), validSetting()), (setting) => {
         expect(gs.validateWorkHours_(setting)).toBe(validateWorkHoursSetting(setting));
       }),
@@ -152,8 +152,8 @@ describe('工時設定驗證：validateWorkHoursSetting ↔ validateWorkHours_',
     );
   });
 
-  it(`合法的順序、剛好 ${WORK_HOURS_DAILY_STANDARD} 小時才通過`, () => {
-    fc.assert(
+  it(`合法的順序、剛好 ${WORK_HOURS_DAILY_STANDARD} 小時才通過`, async () => {
+    await fc.assert(
       fc.property(validSetting(), (setting) => {
         const ok = validateWorkHoursSetting(setting) === null;
         expect(ok).toBe(workHoursTotal(setting) === WORK_HOURS_DAILY_STANDARD);
