@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 /**
  * 隨機輸入測試共用的產生器（fast-check）：刻意混進邊界值與不合法的值，
