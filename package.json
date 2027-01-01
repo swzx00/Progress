@@ -56,11 +56,11 @@
     "vue-tsc": "^3.4.4"
   },
   "overrides": {
-    "glob": "^15.0.2",
+    "glob": "^15.0.20",
     "domutils": "^4.1.2",
     "sass": "$sass",
     "editorconfig": {
-      "minimatch": "^11.0.10"
+      "minimatch": "^11.0.31"
     },
     "exceljs": {
       "uuid": "^11.1.1",
